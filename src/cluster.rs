@@ -82,6 +82,13 @@ fn roster() -> Vec<bool> {
 fn sleeps() -> bool {
     std::env::var("FLYSOC_SLEEP").is_ok_and(|v| v == "1")
 }
+/// FLYSOC_DREAMS=<file>: after training (and sleep), the flies replay these attacks, and learn only
+/// in the seconds they smell one: the output weights of the Kenyon cells an attack lights are
+/// restored toward their start (Phase 10 dreams; `tools/red.py dream` writes red's evolved
+/// intrusions without background).
+fn dreams() -> Option<String> {
+    std::env::var("FLYSOC_DREAMS").ok().filter(|p| !p.is_empty())
+}
 const EVIDENCE_S: f64 = 20.0;
 const MEMORY_S: usize = 3 * EVIDENCE_S as usize; // how long the evidence average remembers
 const QUORUM: usize = 2;
@@ -130,7 +137,11 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, circuit: Fly, syn: Syna
     let calib_path = calibration();
     let calib_bytes = std::fs::read(&calib_path).map_err(|e| format!("{calib_path}: {e} (run tools/gen_intrusion.py)"))?;
     let exe = std::env::current_exe().and_then(std::fs::read).unwrap_or_default();
-    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2);
+    let dream_bytes = match dreams() {
+        Some(p) => std::fs::read(&p).map_err(|e| format!("{p}: {e}"))?,
+        None => vec![],
+    };
+    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2) ^ detect::fnv(&dream_bytes).rotate_left(3);
     let cache = format!("data/cache/cluster{k}{}{}-{key:016x}.bin", if sharded() { "s" } else { "" }, history_only().join("+") + if sleeps() { "z" } else { "" } + if fine() { "f" } else { "" });
     if let Some((w, thresholds)) = load_cache(&cache, mb.plastic.w.len(), FLIES.len()).filter(|_| !fresh) {
         sim.set_plastic(queue, &w);
@@ -148,6 +159,14 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, circuit: Fly, syn: Syna
         mb.sleep();
         sim.set_plastic(queue, &mb.plastic.w);
         eprintln!("  slept: output weights set from how often each Kenyon cell fired in safe seconds");
+    }
+    if let Some(path) = dreams() {
+        let dream = detect::read_events(&path)?;
+        // learn only in seconds a fly smelled an attack: idle seconds would pull every weight back
+        // toward its start (RECOVERY), which is forgetting, not dreaming
+        let mut attack = |_: usize, w: &[detect::Window]| w.iter().map(|w| (!detect::is_safe(&w.labels)).then_some(false)).collect();
+        detect::play_marked(device, queue, &sim, &circuit, &encs, &dream, detect::duration(&dream), &mut mb, &mut attack);
+        eprintln!("  dreamt {} s of attacks from {path}", detect::duration(&dream));
     }
     eprintln!("  trained in {:.1} s; calibrating thresholds on a replay...", t.elapsed().as_secs_f32());
     let t = std::time::Instant::now();

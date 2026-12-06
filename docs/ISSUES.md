@@ -625,6 +625,42 @@ or a per-machine allowance in the coordinator, which is a suppression list rathe
 **Lesson**: learning from a mark generalises exactly as far as the odour does. A fly that cannot
 tell machines apart cannot be told that one machine is fine.
 
+### O31. Dreams of red's attacks made the flies forget their training (P10, rejected)
+**What was built** (`FLYSOC_DREAMS=<file>`, `cluster.rs` `build`; `python3 tools/red.py dream <train>
+<out> [k]`): after training, every fly replays red's k best evolved intrusions (`data/runs/red8`,
+k = 3, no background, 20 minutes apart: 756 events over 3.3 hours) through `detect::play_marked`,
+with every second that holds an attack event marked as an attack for the Hige rule (`learn`, not
+safe). Idle seconds teach nothing. The dream file is part of the cluster cache key.
+**Symptom**: every threshold rose about 24-fold (network fly 30.7 to 736 MBON spikes/s, single fly
+39 to 1232). Chosen on the eval set (`cluster_eval_21`-`25`, rule D): look-alikes 23 to 17 of 50,
+false seconds 0 to 2, median first alert +87 s to +107 s; the network fly's false seconds fell from
+229 to 2. Against red on 20 backgrounds (9201-9220, rule D), mean progress of red's dreamt three
+went 0.79 to 0.75, but the unchanged Phase 3 intrusion, which was not dreamt, went **0.40 to 0.70**;
+caught 38 to 41 of 80 replays. Reported once on the final set (`cluster_final_31`-`35`, `data/runs/dreams/`):
+
+| final set | caught | median first alert | look-alikes | false seconds |
+|---|---|---|---|---|
+| rule D, no dreams | 10/10 | +89 s | 20/50 | 2/2549 |
+| rule D, dreams | 10/10 | **+524 s** | 21/50 | 0/2549 |
+| identity fly, no dreams / dreams | 10/10 / **8/10** | +248 s / +276 s | 15 / 5 | 8 / 3 |
+| network fly, no dreams / dreams | 10/10 / 10/10 | +34 s / +48 s | 23 / 20 | 252 / 7 |
+
+Half the intrusions are now caught only after 10 minutes, and the identity fly misses both on
+`final_31`.
+**Cause**: the Hige rule only weakens. A safe second depresses the output weights of the Kenyon
+cells that fired; an attack second pulls weights back toward rest (`LR_RECOVER`) and every marked
+second applies `RECOVERY` to every synapse. 756 attack seconds undo 1 - 0.998^756 = 78% of all
+learned depression, attack cells or not. Dreams are forgetting: the flies grow louder everywhere,
+thresholds are recalibrated on calm traffic to match, and what was learned to be harmless is no
+longer quieter than the rest. The quieter network fly is a side effect of the higher threshold,
+not of learning attacks. Rehearsing attacks needs a rule that raises a weight above rest, and
+four such rules already changed nothing (E10).
+**Fix**: none. Dreams stay off; the code stays so the measurement can be rerun.
+**Note on test data**: the dreams are red's genomes that the duel then plays, on fresh backgrounds
+and hosts. Even with that advantage they did not help.
+**Lesson**: with a depression-only rule, an "attack" label can only undo; check what a label can
+do to the weights before rehearsing with it.
+
 ### O18. Flies voted on alarms with nothing behind them (P11)
 **Symptom**: on LANL, the DNS fly raised 25 alarm episodes on the eval slices and 72 on the final
 ones, none about the attack. Phase 11's explanations said why for every one: *no fan-out behind

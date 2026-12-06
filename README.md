@@ -99,7 +99,9 @@ data set, are in [Real data](#real-data-lanl).
   off by default): a false alarm marked by a simulated analyst teaches the flies that fired. On LANL
   days 26-29, 10 marks per slice cut false queue entries from 17 to 13 but lost 1 of 2 incidents
   named: marks on two benign machines quieted the identity fly about the attacker too, because it
-  smells counts, not names (O30). Dreams come next.
+  smells counts, not names (O30). Dreams are built and rejected (`FLYSOC_DREAMS`, off): rehearsing
+  red's attacks can only pull weights back toward rest, so the flies forget their training; rule
+  D's median first alert on the final set went from +89 s to +524 s (O31).
 - Phase 11, done for the alert text: every JSON alert says why each firing fly fired, with the
   count behind it, and which ATT&CK technique that fits; checked by hand on synthetic and LANL
   alerts ([Phase 11](#phase-11-explaining-alerts)). The explanations exposed that every false DNS
@@ -225,6 +227,8 @@ empty for none; Phase 9).
 `FLYSOC_MARKS=<n>` lets a simulated analyst mark the first n new queue entries, one per machine, as
 they are raised; a false alarm teaches the flies that fired that its Kenyon cells were safe
 ([Phase 10](#phase-10-design-a-fly-that-sleeps), O30). Off by default; one fly per role only.
+`FLYSOC_DREAMS=<file>` replays the file's attack seconds after training, as attack windows for the
+learning rule (written by `tools/red.py dream`; O31). Off by default: it makes the flies forget.
 
 `FLYSOC_CALIB=<file>` calibrates thresholds on another benign file (default
 `data/telemetry/cluster_calib.jsonl`; LANL uses its own weekday slice).
@@ -1163,6 +1167,7 @@ replayed on 20 backgrounds no generation used (9101-9120), and only those number
 ```sh
 python3 tools/red.py evolve data/telemetry/cluster_train.jsonl data/runs/red8 6 8   # red evolves
 python3 tools/red.py harden data/telemetry/cluster_train.jsonl data/runs/red8 3     # blue retrains on red's best
+python3 tools/red.py dream data/telemetry/cluster_train.jsonl data/runs/red8 3      # blue dreams of red's best (O31)
 FLYSOC_RULE="cluster E D|strong pair" python3 tools/red.py evolve ...                # play against another rule
 FLYSOC_BIN=<binary> python3 tools/red.py evolve ...                                   # or another build of blue
 ```
@@ -1649,7 +1654,23 @@ requirement that a mark not blind the fly to an attack from another source is no
 which would confine a mark to the individual smelling the marked machine, lose the attacker even
 without marks (0 of 9 dev incidents).
 
-Dreams are still to be measured. The fly cannot reason or
+**Dreams (measured, rejected, O31).** `FLYSOC_DREAMS=<file>`: after training, each fly replays
+red's 3 best evolved intrusions (`tools/red.py dream`), every second with an attack event taught
+as an attack by the same rule. The rule only weakens: an attack second pulls weights back toward
+rest, so 756 attack seconds undid 78% of everything training had learned to be harmless.
+Thresholds rose 24-fold and were recalibrated to match. Chosen on the eval set, reported once on
+the final set (rule D):
+
+| synthetic final set | caught | median first alert | look-alikes | false seconds |
+|---|---|---|---|---|
+| no dreams | 10/10 | +89 s | 20/50 | 2/2549 |
+| dreams | 10/10 | +524 s | 21/50 | 0/2549 |
+
+Against red on 20 fresh backgrounds the dreamt genomes progressed slightly less (0.79 to 0.75) and
+the undreamt Phase 3 intrusion much further (0.40 to 0.70). Rehearsal needs a rule that can push a
+weight above rest; E10's four attempts at one changed nothing.
+
+The fly cannot reason or
 generalise like an LLM; the claim is only about learning what is normal on one network over time.
 
 ## Memory

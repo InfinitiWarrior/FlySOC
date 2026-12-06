@@ -3,6 +3,7 @@ raises an incident, within limits that keep every stage doing its real job.
 
 Run: python3 tools/red.py evolve <train.jsonl> <out_dir> [generations] [population]
      python3 tools/red.py harden <train.jsonl> <out_dir> [k]   (see the bottom of this file)
+     python3 tools/red.py dream <train.jsonl> <out_dir> [k]    (Phase 10: blue dreams red's k best)
 Needs a release build (target/release/flysoc, or the binary in FLYSOC_BIN). Each candidate intrusion is played into fresh
 background traffic and scored by `flysoc cluster` with rule FLYSOC_RULE (default D, confirmed).
 
@@ -159,6 +160,22 @@ def harden(train, genomes, out, seed=5000):
     return path
 
 
+DREAM_GAP_S = 1200  # between dreamt intrusions: longer than the 15-minute history counts
+
+
+def dream(genomes, out, seed=6000):
+    """Phase 10 dreams: red's intrusions alone, no background, one after another. Blue replays them
+    with learning after training (FLYSOC_DREAMS). Writes and returns the file's path."""
+    events, t0 = [], 0
+    for k, g in enumerate(genomes):
+        _, atk = scenario(g, seed + k)
+        events += [dict(e, ts=e["ts"] - START + t0) for e in atk]
+        t0 = max(e["ts"] for e in events) + DREAM_GAP_S
+    path = f"{out}/dreams.jsonl"
+    write(path, events)
+    return path
+
+
 def best(out, k):
     """Red's k best distinct genomes from an evolve run's log."""
     log = sorted((json.loads(line) for line in open(f"{out}/log.jsonl")), key=lambda x: -x["progress"])
@@ -195,3 +212,13 @@ if __name__ == "__main__":
         top = best(out, k)
         hardened = harden(train, top, out)
         duel([train, hardened], top + [baseline()], [7001, 7002, 7003], out)
+    elif cmd == "dream":
+        # red's k best against blue without and with dreams of them, on 20 backgrounds no run has used
+        k = int(sys.argv[4]) if len(sys.argv) > 4 else 3
+        top, seeds = best(out, k), list(range(9201, 9221))
+        path = dream(top, out)
+        os.environ.pop("FLYSOC_DREAMS", None)
+        duel([train], top + [baseline()], seeds, out)
+        os.environ["FLYSOC_DREAMS"] = path
+        print(f"with dreams of {path}:", flush=True)
+        duel([train], top + [baseline()], seeds, out)
