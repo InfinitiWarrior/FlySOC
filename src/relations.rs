@@ -60,10 +60,16 @@ impl Relations {
     /// One event, in time order. Returns why it alerts, or None. Only remote logons count.
     pub fn see(&mut self, e: &Event) -> Option<String> {
         let (Some(u), Some(s), Some(d)) = (&e.user, &e.src, &e.dst) else { return None };
-        if e.kind != "auth" || s == d {
+        if e.kind != "auth" {
             return None;
         }
-        let (t, ok) = (e.ts, e.result.as_deref() == Some("ok"));
+        self.logon(e.ts, u, s, d, e.result.as_deref() == Some("ok"))
+    }
+
+    fn logon(&mut self, t: f64, u: &String, s: &String, d: &String, ok: bool) -> Option<String> {
+        if s == d {
+            return None;
+        }
         let start = *self.start.get_or_insert(t);
         let pair = |a: &String, b: &String| (a.clone(), b.clone());
         let (new_us, new_sd, new_ud) = (!self.us.contains(&pair(u, s)), !self.sd.contains(&pair(s, d)), !self.ud.contains(&pair(u, d)));
@@ -117,6 +123,84 @@ pub fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// Signals of `s` that counted within the hour before t, plus 4 if `s` is listed: higher is more suspicious.
+fn suspicion(r: &Relations, t: f64, s: &str) -> usize {
+    let recent = r.fired.get(s).map_or(0, |f| f.iter().filter(|(v, _)| t - v <= H).count());
+    recent + 4 * r.watched.contains_key(s) as usize
+}
+
+/// Event-level average precision and ROC AUC from counts of (negatives, positives) per score, any order.
+/// Ties share one threshold (AP as sklearn's `average_precision_score`, AUC counting ties as half).
+fn ap_auc(mut levels: Vec<(usize, [u64; 2])>) -> (f64, f64) {
+    levels.sort_by(|a, b| b.0.cmp(&a.0));
+    let (n, p) = levels.iter().fold((0, 0), |(n, p), (_, c)| (n + c[0], p + c[1]));
+    let (mut tp, mut fp, mut ap, mut auc) = (0, 0, 0.0, 0.0);
+    for (_, [neg, pos]) in levels {
+        auc += pos as f64 * (fp as f64 + 0.5 * neg as f64);
+        tp += pos;
+        fp += neg;
+        if pos > 0 {
+            ap += pos as f64 / p as f64 * tp as f64 / (tp + fp) as f64;
+        }
+    }
+    (ap, 1.0 - auc / (p as f64 * n as f64))
+}
+
+/// Larroche's (2026) fair protocol on LANL: every remote LogOn (src != dst), any account, any result;
+/// malicious if (time, destination user, src, dst) is in redteam.txt; scored per event after the first
+/// 41 hours. The detector sees every event in order; scores are `suspicion` after each event, and a
+/// never-seen (src, dst) baseline beside it. The detector learns from human accounts only, as built
+/// (O25), unless `all`; every event is scored either way.
+///
+///     flysoc fair data/lanl/auth.txt data/lanl/redteam.txt          (FLYSOC_FAIR_ALL=1: learn from all)
+pub fn fair(auth: &str, redteam: &str) -> Result<(), String> {
+    let all = std::env::var("FLYSOC_FAIR_ALL").is_ok_and(|v| v == "1");
+    const TEST_S: f64 = 41.0 * 3600.0;
+    let red: HashSet<String> = std::fs::read_to_string(redteam).map_err(|e| format!("{redteam}: {e}"))?.lines().map(str::to_string).collect();
+    let file = std::fs::File::open(auth).map_err(|e| format!("{auth}: {e}"))?;
+    let (mut r, mut ours, mut novel) = (Relations::default(), HashMap::<usize, [u64; 2]>::new(), HashMap::<usize, [u64; 2]>::new());
+    let mut listed = HashMap::<String, [u64; 2]>::new(); // test events from listed sources, per source
+    let mut seen = HashSet::<(String, String)>::new(); // the baseline's own: every successful logon
+    for (i, line) in std::io::BufReader::with_capacity(1 << 24, file).lines().enumerate() {
+        let line = line.map_err(|e| format!("{auth}: {e}"))?;
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() < 9 || f[7] != "LogOn" || f[3] == f[4] {
+            continue;
+        }
+        let t: f64 = f[0].parse().map_err(|e| format!("{auth}:{}: {e}", i + 1))?;
+        let (u, s, d) = (f[1].to_string(), f[3].to_string(), f[4].to_string());
+        let bad = red.contains(&format!("{},{},{},{}", f[0], f[2], f[3], f[4])) as usize;
+        let new_sd = if f[8] == "Success" { seen.insert((s.clone(), d.clone())) } else { !seen.contains(&(s.clone(), d.clone())) } as usize;
+        let human = !(u.starts_with("ANONYMOUS") || u.split('@').next().is_some_and(|n| n.ends_with('$')));
+        if human || all {
+            r.logon(t, &u, &s, &d, f[8] == "Success");
+        }
+        if t >= TEST_S {
+            let k = suspicion(&r, t, &s);
+            ours.entry(k).or_default()[bad] += 1;
+            if k >= 4 {
+                listed.entry(s).or_default()[bad] += 1;
+            }
+            novel.entry(new_sd).or_default()[bad] += 1;
+        }
+        if i % 100_000_000 == 0 {
+            eprintln!("line {i}, day {:.1}", t / 86400.0);
+        }
+    }
+    let mut by: Vec<_> = r.watched.iter().map(|(s, t)| (*t, s.clone(), listed.get(s).copied().unwrap_or_default())).collect();
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (t, s, [neg, pos]) in by {
+        println!("listed {s} on day {:.2}: {neg} benign and {pos} malicious test events after", t / 86400.0);
+    }
+    for (name, h) in [("relations", ours), ("never-seen (src, dst)", novel)] {
+        let mut levels: Vec<_> = h.into_iter().collect();
+        levels.sort();
+        let (ap, auc) = ap_auc(levels.clone());
+        println!("{name}: AP {ap:.6}  AUC {auc:.4}  per score (benign, malicious): {levels:?}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +247,12 @@ mod tests {
             busy.see(&logon(t0 + 2.0 * H + i as f64, &format!("W{i}"), "S", "B", false));
         }
         assert!(busy.fired["S"][1].0 < t0 + H, "its own past peak raises the bar");
+    }
+
+    #[test]
+    fn ap_auc_by_hand() {
+        // scores [3,3,2,1,1,0], labels [1,0,1,0,1,0], by hand: AP (1/2 + 2/3 + 3/5) / 3, AUC 6 of 9 pairs
+        let (ap, auc) = ap_auc(vec![(3, [1, 1]), (2, [0, 1]), (1, [1, 1]), (0, [1, 0])]);
+        assert!((ap - 0.588889).abs() < 1e-5 && (auc - 0.666667).abs() < 1e-5, "{ap} {auc}");
     }
 }

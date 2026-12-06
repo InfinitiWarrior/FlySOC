@@ -11,7 +11,7 @@ const USAGE: &str = "usage: flysoc [view | bench | detect [--train <labelled.jso
               | cluster <labelled.jsonl> <events.jsonl> | cover <labelled.jsonl> <events.jsonl>
               | watch <labelled.jsonl> <events.jsonl>
               | snapshot <labelled.jsonl> <events.jsonl> <second> <out.ppm>
-              | relations < events.jsonl]
+              | relations < events.jsonl | fair <auth.txt> <redteam.txt>]
 fly brain is read from $FLYSOC_FLY, default data/fly.bin";
 
 fn main() {
@@ -19,6 +19,12 @@ fn main() {
     if args == ["relations"] {
         // no fly involved: skip loading the connectome
         return relations::run().unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1)
+        });
+    }
+    if let [cmd, auth, red] = &args[..] && cmd == "fair" {
+        return relations::fair(auth, red).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1)
         });

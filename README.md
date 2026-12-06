@@ -79,6 +79,9 @@ data set, are in [Real data](#real-data-lanl).
   identity fly names 6 of 25 with 39. Over all 58 days it lists one computer, C17693, and no other.
   That is **one discovery** followed over time: it finds 1 of the red team's 4 source computers,
   6.7 days after that computer's first red logon (O25, O26). It runs in the engine as `flysoc relations`.
+  Under a published fair protocol for LANL (per event, all 58 days, every remote logon) it scores
+  **AP 41%** where Argus scores 0.09% and Euler 0.02%: one listed machine, 45% of whose later
+  logons are the red team's ([Fair protocol](#fair-protocol-larroche-2026), O32).
 - Phase 8, done: baselines on the same final data, scored the same way. On synthetic data the flies
   win: the single fly names all 10 intrusions with no false episode (+78 s), the network fly 9 of
   10 at +36 s; the best baseline needs +240 s. On LANL a plain count of the identity fly's own input
@@ -160,7 +163,8 @@ cargo run --release -- cluster data/telemetry/cluster_train.jsonl data/telemetry
 cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
-cargo test --release            # 38 tests, below
+cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
+cargo test --release            # 39 tests, below
 ```
 
 `cargo test` checks the encoding (stable odours, history counts, the overlapping count code pinned
@@ -172,7 +176,7 @@ counts not counted as harmless sightings, flies counting independently), the sha
 and quiet shards, bursts standing out), explanations (every count's sentence and technique, no
 claim without fan-out, reasons carried through, the four verdicts of a counterfactual replay and
 which events involve a suspect), the fan-out vote, the logon-relationship detector (quiet known
-logons, two signals, the lasting watchlist, warm-up, each source's own peak), analyst marks (no marks
+logons, two signals, the lasting watchlist, warm-up, each source's own peak; AP and AUC by hand), analyst marks (no marks
 equals plain play, a mark teaches only the marked fly), and two GPU tests (skipped without `data/fly.bin`). An ignored probe, `memory`, measures how
 long the neurons downstream of the MBONs keep firing (O29).
 The sleep and readout tests were checked against planted bugs (overwriting instead of restoring,
@@ -199,6 +203,9 @@ and only play the events (about 17 s for 2400 s of telemetry).
 `relations` reads JSON events on stdin and prints one JSON alert per line, without loading the fly:
 the logon-relationship detector of [Phase 9](#phase-9-how-many-not-who), a port of
 `tools/lanl_relations.py`. It needs days of history, so it streams instead of reading a slice.
+
+`fair <auth.txt> <redteam.txt>` scores that detector per event on all of LANL under Larroche's
+protocol ([Fair protocol](#fair-protocol-larroche-2026)); about 6 minutes.
 
 `watch <labelled> <events>` trains the cluster the same way (or loads it from the cache), then plays
 `events` live in 3D. The four specialists are a 2x2 grid on the left (network and identity on top,
@@ -1375,6 +1382,30 @@ What it says:
 - The isolation forest, a standard model, is the weakest detector in both worlds.
 
 Raw runs: `data/runs/p8/` (Phase 9 rows: `data/runs/p9f/`; O20: `data/runs/o20f/`).
+
+### Fair protocol (Larroche 2026)
+
+Published LANL detectors each chose their own events, splits and merging, and their numbers do not
+compare. Larroche (ANSSI, 2026) re-ran them under one protocol: every LogOn with source !=
+destination (any account, any result), labelled by (time, destination user, source, destination)
+in redteam.txt, 702 malicious events, scored per event after the first 41 hours over all 58 days.
+`flysoc fair` applies it to the relationship detector of [Phase 9](#phase-9-how-many-not-who). An
+event's score $q$ is the number of signals of its source $s$ that counted in the hour before it,
+plus 4 if $s$ is listed; $\mathrm{AP} = \sum_k (R_k - R_{k-1})\,P_k$ over the score levels from
+the top.
+
+| detector, per event | AP | AUC |
+|---|---|---|
+| relationship detector (learns from human accounts, as built) | **41.1%** | 0.952 |
+| the same, learning from every account | 1.94% | 0.952 |
+| never-seen (source, destination) pair | 0.017% | 0.705 |
+| Argus / Euler / Pikachu (Larroche's table) | 0.09% / 0.02% / 0.00% | 0.984 / 0.980 / 0.783 |
+
+The 41% is one discovery: C17693 is listed on day 8.42, and of its 1,356 logons after that 616 are
+the red team's. The 86 malicious events before it score like everything else, so AUC trails the
+graph learners. The detector's rules were chosen on LANL with labels in view (O25-O27); nothing
+was tuned on this run, and LANL holds one intrusion, so this is one success, not a rate (O32).
+Raw runs: `data/runs/fair/`.
 
 ## Phase 9: how many, not who
 
