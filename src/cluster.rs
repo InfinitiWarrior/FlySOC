@@ -89,6 +89,11 @@ fn sleeps() -> bool {
 fn dreams() -> Option<String> {
     std::env::var("FLYSOC_DREAMS").ok().filter(|p| !p.is_empty())
 }
+/// FLYSOC_DREAM_CAP=<x>: dream by the timing rule instead (O33): no drift toward rest while
+/// dreaming, and an attack's cells potentiate up to x times their initial weight.
+fn dream_cap() -> Option<f32> {
+    std::env::var("FLYSOC_DREAM_CAP").ok().and_then(|x| x.parse().ok())
+}
 const EVIDENCE_S: f64 = 20.0;
 const MEMORY_S: usize = 3 * EVIDENCE_S as usize; // how long the evidence average remembers
 const QUORUM: usize = 2;
@@ -141,7 +146,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, circuit: Fly, syn: Syna
         Some(p) => std::fs::read(&p).map_err(|e| format!("{p}: {e}"))?,
         None => vec![],
     };
-    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2) ^ detect::fnv(&dream_bytes).rotate_left(3);
+    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2) ^ detect::fnv(&dream_bytes).rotate_left(3) ^ detect::fnv(format!("{:?}", dream_cap()).as_bytes()).rotate_left(4);
     let cache = format!("data/cache/cluster{k}{}{}-{key:016x}.bin", if sharded() { "s" } else { "" }, history_only().join("+") + if sleeps() { "z" } else { "" } + if fine() { "f" } else { "" });
     if let Some((w, thresholds)) = load_cache(&cache, mb.plastic.w.len(), FLIES.len()).filter(|_| !fresh) {
         sim.set_plastic(queue, &w);
@@ -165,8 +170,16 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, circuit: Fly, syn: Syna
         // learn only in seconds a fly smelled an attack: idle seconds would pull every weight back
         // toward its start (RECOVERY), which is forgetting, not dreaming
         let mut attack = |_: usize, w: &[detect::Window]| w.iter().map(|w| (!detect::is_safe(&w.labels)).then_some(false)).collect();
+        mb.dreaming = dream_cap();
+        let before = mb.plastic.w.clone();
         detect::play_marked(device, queue, &sim, &circuit, &encs, &dream, detect::duration(&dream), &mut mb, &mut attack);
-        eprintln!("  dreamt {} s of attacks from {path}", detect::duration(&dream));
+        mb.dreaming = None;
+        let [w0, w1, wd] = mb.weight_sums(&before);
+        let moved = before.iter().zip(&mb.plastic.w).filter(|(a, b)| a != b).count();
+        eprintln!(
+            "  dreamt {} s of attacks from {path}: output weights {:.1}% -> {:.1}% of rest; {moved} of {} synapses moved",
+            detect::duration(&dream), 100.0 * wd / w0, 100.0 * w1 / w0, before.len()
+        );
     }
     eprintln!("  trained in {:.1} s; calibrating thresholds on a replay...", t.elapsed().as_secs_f32());
     let t = std::time::Instant::now();

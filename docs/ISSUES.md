@@ -649,8 +649,10 @@ Half the intrusions are now caught only after 10 minutes, and the identity fly m
 `final_31`.
 **Cause**: the Hige rule only weakens. A safe second depresses the output weights of the Kenyon
 cells that fired; an attack second pulls weights back toward rest (`LR_RECOVER`) and every marked
-second applies `RECOVERY` to every synapse. 756 attack seconds undo 1 - 0.998^756 = 78% of all
-learned depression, attack cells or not. Dreams are forgetting: the flies grow louder everywhere,
+second applies `RECOVERY` to every synapse. Measured (O33, `data/runs/o33/diag.txt`): summed output
+weight went from 66.4% to 85.3% of rest, so the dreams undid 56% of the learned depression, on
+152,331 of 311,305 synapses. (An earlier version of this entry said 78%, from 1 - 0.998^756; that
+was arithmetic, not a measurement.) Dreams are forgetting: the flies grow louder everywhere,
 thresholds are recalibrated on calm traffic to match, and what was learned to be harmless is no
 longer quieter than the rest. The quieter network fly is a side effect of the higher threshold,
 not of learning attacks. Rehearsing attacks needs a rule that raises a weight above rest, and
@@ -731,6 +733,49 @@ we did not repeat.
 **Lesson**: a protocol is a measurement instrument. On the same events, the same labels and the same
 metric, a 4-rule detector with a watchlist beats published graph learners by 400x in AP; under each
 paper's own protocol, the same graph learners looked 300x better than they are.
+
+### O33. Dreams by the timing rule beat red, cost the eval set, and stay off (P10, measured)
+**What was built** (`FLYSOC_DREAM_CAP=<c>` with `FLYSOC_DREAMS`; `MushroomBody::dreaming`,
+`detect.rs` `learn`): while dreaming there is no drift toward rest, and an attack second pulls
+the active cells' weights toward c x rest instead of rest. That is the timing rule: dopamine
+*before* an odour potentiates (Handler et al. 2019, Cell; used on the same FlyWire + Shiu LIF model
+by Asis 2026), bounded at 1.8 x rest as there. c = 1.8 was fixed from the papers, not tuned. Test:
+`a_dream_strengthens_what_it_smells_and_forgets_nothing`.
+**Diagnostic** (`data/runs/o33/diag.txt`): summed output weight 66.4% to 79.4% of rest, 70,757
+synapses moved (O31 rule: 85.3%, 152,331). Thresholds rose about as much as O31's (network fly
+30.7 to 823 MBON spikes/s; O31 736): the attack cells now fire louder than anything calm.
+**Against red** (rule D, backgrounds 9201-9220, mean progress, lower is better):
+
+| genomes | no dreams | timing dreams |
+|---|---|---|
+| red's dreamt top 3 + Phase 3 baseline | [0.85, 0.72, 0.79, 0.40], caught 38/80 | [0.48, 0.56, 0.59, 0.56], 64/80 |
+| red8 genomes 4-8, not dreamt (near-clones) + baseline | mean 0.89, baseline 0.40, 38/120 | mean 0.47, baseline 0.56, 99/120 |
+| 5 random genomes in the ATT&CK bounds (seed 33, fixed before running) | [0.67, 0.76, 0.13, 0.98, 0.64], 58/100 | [0.32, 0.25, 0.22, 0.74, 0.41], 95/100 |
+
+Generalises beyond the dreamt genomes, except the fast Phase 3 intrusion, which gets further every
+time (0.40 to 0.56; O31: 0.70).
+**Eval set** (`cluster_eval_21`-`25`, rule D): all 10 caught either way; median first alert +87 s to
++100 s, look-alikes 23 to 30 of 50, false seconds 0 to 5. Worse on all three, so it stays off.
+**Final set, reported once** (`cluster_final_31`-`35`, `data/runs/o33/final.txt`; no-dream numbers
+from `data/runs/dreams/final.txt`):
+
+| final set | caught | median first alert | look-alikes | false seconds |
+|---|---|---|---|---|
+| rule D, no dreams | 10/10 | +89 s | 20/50 | 2/2549 |
+| rule D, timing dreams | 10/10 | +150 s | 27/50 | 1/2549 |
+| identity fly, no dreams / timing | 10/10 / **9/10** | +248 s / +284 s | 15 / 7 | 8 / 4 |
+| network fly, no dreams / timing | 10/10 / 10/10 | +34 s / +43 s | 23 / 19 | 252 / 3 |
+
+**Cause**: red's duel scores an attack by how far it gets before rule D fires; the dreams make red's
+kind of slow, spread-out stages loud, so they are cut short. The calibration then raises every
+threshold to match, and the opening seconds of an intrusion that do not look like red's dreams
+(and the fast baseline) now sit further below it.
+**Fix**: none adopted. `FLYSOC_DREAM_CAP` stays as an opt-in knob for a deployment that cares more
+about stopping slow attacks than about the first alert.
+**Note on test data**: the duel backgrounds are fresh, the random genomes were drawn after the rule
+was fixed. The eval and final sets are the same ones used for O31.
+**Lesson**: two benchmarks, two verdicts. The duel measures how far an attacker gets, the scorecard
+how soon the first alert comes; a rule can move them in opposite directions, so report both.
 
 ## Solved: simulation and GPU
 
@@ -1383,3 +1428,15 @@ Mathlib prebuilt (about 7 GB in `proofs/.lake`, which `proofs/.gitignore` ignore
 Mathlib is compiled locally.
 **Lesson**: pin Mathlib to a tag that exists, and pin the toolchain to match it.
 
+
+### D4. An experiment ran on a stale binary (P10, O33)
+**Symptom**: the first O33 run (timing-rule dreams) reproduced O31's numbers to the digit: network
+fly threshold 736.1, the same duel progress.
+**Cause**: `cargo test --release` builds the test harness, not `target/release/flysoc`. The run
+scripts call the binary, which still held the O31 rule. The cluster cache did not catch it either:
+the key holds the binary, so the stale binary found its own stale cache.
+**Fix**: `cargo build --release` before every run; the stale output is kept as
+`data/runs/o33/stale_binary.txt` and marked invalid. The new run printed its own weight diagnostic
+(`dreamt ... synapses moved`), which differs between the rules, so the binary is visible in the log.
+**Lesson**: an experiment whose result equals the old one to the digit has probably not run the new
+code. Print something from the new code path.
