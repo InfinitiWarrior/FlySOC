@@ -102,9 +102,11 @@ data set, are in [Real data](#real-data-lanl).
   off by default): a false alarm marked by a simulated analyst teaches the flies that fired. On LANL
   days 26-29, 10 marks per slice cut false queue entries from 17 to 13 but lost 1 of 2 incidents
   named: marks on two benign machines quieted the identity fly about the attacker too, because it
-  smells counts, not names (O30). Dreams are built and rejected (`FLYSOC_DREAMS`, off): rehearsing
-  red's attacks can only pull weights back toward rest, so the flies forget their training; rule
-  D's median first alert on the final set went from +89 s to +524 s (O31).
+  smells counts, not names (O30). Dreams are built and stay off (`FLYSOC_DREAMS`): with the Hige
+  rule, rehearsing red's attacks undoes training (rule D's final median first alert +89 s to +524 s,
+  O31). With the timing rule (`FLYSOC_DREAM_CAP=1.8`, O33) red's random attacks progress 0.64 to
+  0.39 and are caught in 95 instead of 58 of 100 replays, but the eval set got worse, and on the
+  final set the first alert comes later (+89 s to +150 s, look-alikes 20 to 27 of 50).
 - Phase 11, done for the alert text: every JSON alert says why each firing fly fired, with the
   count behind it, and which ATT&CK technique that fits; checked by hand on synthetic and LANL
   alerts ([Phase 11](#phase-11-explaining-alerts)). The explanations exposed that every false DNS
@@ -164,13 +166,13 @@ cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/c
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
-cargo test --release            # 39 tests, below
+cargo test --release            # 40 tests, below
 ```
 
 `cargo test` checks the encoding (stable odours, history counts, the overlapping count code pinned
 glomerulus for glomerulus, shards split every event to exactly one fly, a history-only fly smells
 counts and never names), learning (safe windows depress,
-attacks restore) and sleep (max of the day and the floor, never lowering a weight over random
+attacks restore, a dream strengthens what it smells and forgets nothing) and sleep (max of the day and the floor, never lowering a weight over random
 days, keeping what attacks taught, the floor falling with frequency, attack windows and spike
 counts not counted as harmless sightings, flies counting independently), the sharded readout (one threshold for busy
 and quiet shards, bursts standing out), explanations (every count's sentence and technique, no
@@ -236,6 +238,8 @@ they are raised; a false alarm teaches the flies that fired that its Kenyon cell
 ([Phase 10](#phase-10-design-a-fly-that-sleeps), O30). Off by default; one fly per role only.
 `FLYSOC_DREAMS=<file>` replays the file's attack seconds after training, as attack windows for the
 learning rule (written by `tools/red.py dream`; O31). Off by default: it makes the flies forget.
+`FLYSOC_DREAM_CAP=<c>` dreams by the timing rule instead: no drift, attacks potentiate toward c x
+rest (1.8 in O33). Off by default: slows the first alert.
 
 `FLYSOC_CALIB=<file>` calibrates thresholds on another benign file (default
 `data/telemetry/cluster_calib.jsonl`; LANL uses its own weekday slice).
@@ -1685,10 +1689,10 @@ requirement that a mark not blind the fly to an attack from another source is no
 which would confine a mark to the individual smelling the marked machine, lose the attacker even
 without marks (0 of 9 dev incidents).
 
-**Dreams (measured, rejected, O31).** `FLYSOC_DREAMS=<file>`: after training, each fly replays
+**Dreams (measured, off, O31, O33).** `FLYSOC_DREAMS=<file>`: after training, each fly replays
 red's 3 best evolved intrusions (`tools/red.py dream`), every second with an attack event taught
 as an attack by the same rule. The rule only weakens: an attack second pulls weights back toward
-rest, so 756 attack seconds undid 78% of everything training had learned to be harmless.
+rest, so the dreams undid 56% of the summed depression training had learned (measured, O33).
 Thresholds rose 24-fold and were recalibrated to match. Chosen on the eval set, reported once on
 the final set (rule D):
 
@@ -1699,7 +1703,35 @@ the final set (rule D):
 
 Against red on 20 fresh backgrounds the dreamt genomes progressed slightly less (0.79 to 0.75) and
 the undreamt Phase 3 intrusion much further (0.40 to 0.70). Rehearsal needs a rule that can push a
-weight above rest; E10's four attempts at one changed nothing.
+weight above rest.
+
+The timing rule is one (`FLYSOC_DREAM_CAP=1.8`, O33): in the fly, dopamine *before* an odour
+potentiates its Kenyon cell to MBON synapses (Handler et al. 2019), so a dream skips the drift
+toward rest and moves the active cells toward 1.8 x rest. In the notation of the learning rule
+above, with cap $c$, an attack second in a dream sets, for $\alpha_j > 0$,
+
+$$w_j \leftarrow c\,w^0_j + (w_j - c\,w^0_j)(1 - \eta_{\text{rec}})^{\alpha_j}$$
+
+with no $\rho$ drift, and leaves cells that did not fire alone. Against red on 20 fresh backgrounds (rule D, mean
+progress) it stops attacks it never dreamt of too:
+
+| red's genomes | no dreams | timing dreams |
+|---|---|---|
+| dreamt top 3 | 0.79, caught 38/80 with baseline | 0.54, 64/80 |
+| 5 not dreamt (near-clones) | 0.89, 38/120 with baseline | 0.47, 99/120 |
+| 5 random in the ATT&CK bounds | 0.64, 58/100 | 0.39, 95/100 |
+| Phase 3 baseline (fast) | 0.40 | 0.56 |
+
+The scorecard says the opposite. Chosen on the eval set it is worse (look-alikes 23 to 30, false
+seconds 0 to 5, median +87 s to +100 s), so it stays off; reported once on the final set:
+
+| synthetic final set, rule D | caught | median first alert | look-alikes | false seconds |
+|---|---|---|---|---|
+| no dreams | 10/10 | +89 s | 20/50 | 2/2549 |
+| timing dreams | 10/10 | +150 s | 27/50 | 1/2549 |
+
+and the identity fly misses one of 10. The loud attack cells raise every calibrated threshold, so
+red's slow stages are cut short while openings that look like nothing red dreamt come in later.
 
 The fly cannot reason or
 generalise like an LLM; the claim is only about learning what is normal on one network over time.

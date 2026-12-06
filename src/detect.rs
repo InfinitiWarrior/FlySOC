@@ -94,6 +94,9 @@ pub struct MushroomBody {
     /// Kenyon cell fired. Sleep turns them into a frequency (Phase 10).
     safe: Vec<u32>,
     seen: Vec<u32>,
+    /// Some(cap) while dreaming (Phase 10, O33): no drift toward rest, and attack windows potentiate
+    /// toward cap x the initial weight, as dopamine before an odour does (Handler et al. 2019).
+    pub dreaming: Option<f32>,
 }
 
 /// Sleep's rarity scale: a Kenyon cell active in this fraction of safe windows is restored to at
@@ -108,12 +111,12 @@ impl MushroomBody {
         plastic.w.iter_mut().for_each(|w| *w *= INIT_GAIN);
         let w0 = plastic.w.clone();
         let n = w0.len();
-        (fixed, Self { plastic, w0, safe: vec![0; n], seen: vec![0; n] })
+        (fixed, Self { plastic, w0, safe: vec![0; n], seen: vec![0; n], dreaming: None })
     }
 
     /// `k` independent copies, one per fly, for a simulation holding `k` circuits of `n` neurons.
     pub fn replicate(&self, k: usize, n: u32) -> Self {
-        Self { plastic: self.plastic.replicate(k, n), w0: self.w0.repeat(k), safe: self.safe.repeat(k), seen: self.seen.repeat(k) }
+        Self { plastic: self.plastic.replicate(k, n), w0: self.w0.repeat(k), safe: self.safe.repeat(k), seen: self.seen.repeat(k), dreaming: self.dreaming }
     }
 
     /// The plastic synapses of fly `f` (its Kenyon cells are neurons f*n .. (f+1)*n).
@@ -126,8 +129,12 @@ impl MushroomBody {
     /// neuron in the window.
     fn learn(&mut self, fired: &[u32], safe: bool, range: std::ops::Range<usize>) {
         let p = &mut self.plastic;
+        let (drift, cap) = match self.dreaming {
+            Some(cap) => (0.0, cap),
+            None => (RECOVERY, 1.0),
+        };
         for j in range {
-            p.w[j] += (self.w0[j] - p.w[j]) * RECOVERY;
+            p.w[j] += (self.w0[j] - p.w[j]) * drift;
             let a = fired[p.pre[j] as usize] as f32;
             if safe {
                 self.safe[j] += 1;
@@ -136,7 +143,7 @@ impl MushroomBody {
             if a > 0.0 {
                 p.w[j] = match safe {
                     true => p.w[j] * (1.0 - LR_SAFE).powf(a),
-                    false => self.w0[j] + (p.w[j] - self.w0[j]) * (1.0 - LR_RECOVER).powf(a),
+                    false => cap * self.w0[j] + (p.w[j] - cap * self.w0[j]) * (1.0 - LR_RECOVER).powf(a),
                 };
             }
         }
@@ -145,6 +152,12 @@ impl MushroomBody {
 
 
 impl MushroomBody {
+    /// [sum of initial weights, sum of weights now, sum of `before`].
+    pub fn weight_sums(&self, before: &[f32]) -> [f64; 3] {
+        let sum = |v: &[f32]| v.iter().map(|&x| x as f64).sum::<f64>();
+        [sum(&self.w0), sum(&self.plastic.w), sum(before)]
+    }
+
     /// Fly `f`'s MBON drive in a window, `[trained, untrained, unlit]`: sum of w x, of w0 x, and of
     /// w0 x over the synapses whose Kenyon cell never fired in a safe window since the last sleep.
     /// Lean `drive_loss_le_overlap`: training can never take the unlit part (Phase 5's measure).
@@ -859,7 +872,7 @@ mod tests {
     fn safe_windows_depress_active_synapses_attacks_restore_them() {
         // neuron 0 is a Kenyon cell with one plastic synapse onto neuron 1
         let plastic = Plastic { row_ptr: vec![0, 1, 1], pre: vec![0], post: vec![1], w: vec![10.0] };
-        let mut mb = MushroomBody { plastic, w0: vec![10.0], safe: vec![0], seen: vec![0] };
+        let mut mb = MushroomBody { plastic, w0: vec![10.0], safe: vec![0], seen: vec![0], dreaming: None };
         mb.learn(&[0, 5], true, 0..1);
         assert!(mb.plastic.w[0] == 10.0, "a silent Kenyon cell learns nothing");
         mb.learn(&[5, 0], true, 0..1);
@@ -1016,7 +1029,7 @@ mod tests {
         let mut row_ptr: Vec<u32> = (0..=k).collect();
         row_ptr.push(k);
         let plastic = Plastic { row_ptr, pre: (0..k).collect(), post: vec![k; k as usize], w: w0.to_vec() };
-        MushroomBody { plastic, w0: w0.to_vec(), safe: vec![0; k as usize], seen: vec![0; k as usize] }
+        MushroomBody { plastic, w0: w0.to_vec(), safe: vec![0; k as usize], seen: vec![0; k as usize], dreaming: None }
     }
 
     /// Spikes per neuron for one window: `cells` fire `spikes` each, everyone else is silent.
@@ -1295,6 +1308,19 @@ mod tests {
         mb.learn(&spikes(1, &[0], 2), false, 0..1);
         assert!(mb.plastic.w[0] > low, "an attack still restores by day");
         assert_eq!(mb.seen, [1], "and the new day is being counted");
+    }
+
+    #[test]
+    fn a_dream_strengthens_what_it_smells_and_forgets_nothing() {
+        let mut mb = body(&[10.0, 10.0]);
+        mb.learn(&spikes(2, &[1], 5), true, 0..2); // cell 1 learned safe
+        let safe = mb.plastic.w[1];
+        mb.dreaming = Some(1.8);
+        for _ in 0..1000 {
+            mb.learn(&spikes(2, &[0], 2), false, 0..2);
+        }
+        assert!(mb.plastic.w[0] > 17.9 && mb.plastic.w[0] <= 18.0, "the attack's cell rises to the cap: {}", mb.plastic.w[0]);
+        assert_eq!(mb.plastic.w[1], safe, "a silent cell keeps what the day taught");
     }
 }
 
