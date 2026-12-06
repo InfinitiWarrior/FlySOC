@@ -695,6 +695,43 @@ about intrusions (93% to 92%): corroboration already fixes the entity. Not adopt
 are false: the fly really did fire because a server started 109 processes; that server is busy,
 not compromised.
 
+### O32. Under a published fair protocol, the relationship detector scores AP 41% where Argus scores 0.09% (P8, measured)
+**Why**: our LANL numbers (queue entries, incidents named) cannot be compared with anyone's. Larroche
+(ANSSI, arXiv 2607.29390, 2026) re-ran graph lateral-movement detectors under one protocol and their
+published precision collapsed: Argus AP 32.27% to 0.09 ± 0.04%, Euler 5.23% to 0.02%, Pikachu to
+0.00% (AUC 98.44, 97.97, 78.28).
+**What was built**: `flysoc fair <auth.txt> <redteam.txt>` (`relations.rs` `fair`) applies that
+protocol as their `cl-anssi/LMDEval` `extract_lanl.py` does: every LogOn with source != destination,
+any account, any result; malicious if (time, destination user, source, destination) is in
+redteam.txt; scored per event after the first 41 hours, over all 58 days. It finds the paper's 702
+malicious events exactly. The relationship detector reads the events in order; an event's score is
+the number of its source's signals that counted in the last hour, plus 4 if the source is listed
+(`suspicion`, fixed before the first run). AP and AUC come from counts per score (`ap_auc`, ties as
+one threshold; test `ap_auc_by_hand`). A never-seen (source, destination) pair is scored beside it.
+**Result** (`data/runs/fair/`, one deterministic run each, about 6 minutes for 1.05 billion lines):
+
+| detector, per event, days 1.7-58 | AP | AUC |
+|---|---|---|
+| relationship detector, learning from human accounts (as built, O25) | **41.1%** | 0.952 |
+| relationship detector, learning from every account | 1.94% | 0.952 |
+| never-seen (source, destination) | 0.017% | 0.705 |
+| Argus / Euler / Pikachu (Larroche, not re-run here) | 0.09% / 0.02% / 0.00% | 0.984 / 0.980 / 0.783 |
+
+**What the 41% is**: one discovery. The detector lists C17693 on day 8.42, and from then on its 1,356
+logons score 4-7: 616 malicious, 740 benign (45%). The 86 malicious events before that score 0-1,
+tied with 358.8 million benign ones, which is why AUC is below Argus's. The other three red sources
+are never listed (O26, O27). Learning from machine and anonymous accounts lists 30 more machines, 20
+of them within 2.5 days of arming (machine accounts' first logons look like new relationships),
+and AP falls to 1.94%.
+**Caveats**: the detector's lines, warm-up and human-account filter were chosen on LANL days with the
+red-team labels visible (O25-O27); the score formula was fixed before this run and nothing was tuned
+on it. The graph detectors were designed on LANL too, with their original papers' settings. LANL
+holds one intrusion, so this is one success, not a rate. Larroche's numbers are averages of 10 runs
+we did not repeat.
+**Lesson**: a protocol is a measurement instrument. On the same events, the same labels and the same
+metric, a 4-rule detector with a watchlist beats published graph learners by 400x in AP; under each
+paper's own protocol, the same graph learners looked 300x better than they are.
+
 ## Solved: simulation and GPU
 
 ### S1. Pull-based simulation was too slow (P0)
