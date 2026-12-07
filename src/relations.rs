@@ -35,6 +35,7 @@ pub struct Relations {
     fired: HashMap<String, [(f64, usize); 3]>, // per source and signal: when it last counted, and how high
     pub watched: HashMap<String, f64>,          // listed sources, and when
     start: Option<f64>,
+    lines: Option<[usize; 3]>, // replaces SIGNALS' lines (OpTC flows, O34)
 }
 
 impl Relations {
@@ -50,7 +51,7 @@ impl Relations {
         let n = distinct(q);
         let peak = self.peak.entry((k, s.to_string())).or_default();
         let own = std::mem::replace(peak, (*peak).max(n));
-        if n > SIGNALS[k].1.max(own) && n > before {
+        if n > self.lines.map_or(SIGNALS[k].1, |l| l[k]).max(own) && n > before {
             self.fired.entry(s.to_string()).or_insert([(f64::NEG_INFINITY, 0); 3])[k] = (t, n);
             return true;
         }
@@ -67,6 +68,18 @@ impl Relations {
     }
 
     fn logon(&mut self, t: f64, u: &String, s: &String, d: &String, ok: bool) -> Option<String> {
+        self.relate(t, u, s, d, ok, (!ok).then(|| u.clone()))
+    }
+
+    /// An internal flow (O34): the destination port plays the user, and the second signal counts
+    /// ports the source never used instead of failing users.
+    fn flow(&mut self, t: f64, port: &String, s: &String, d: &String) {
+        let new_port = (!self.us.contains(&(port.clone(), s.clone()))).then(|| port.clone());
+        self.relate(t, port, s, d, true, new_port);
+    }
+
+    /// `second` is the value signal 1 counts for this event, if any.
+    fn relate(&mut self, t: f64, u: &String, s: &String, d: &String, ok: bool, second: Option<String>) -> Option<String> {
         if s == d {
             return None;
         }
@@ -77,8 +90,8 @@ impl Relations {
         if ok && new_us && new_sd && new_ud {
             crossed |= self.crossed(0, t, s, format!("{u}|{d}"));
         }
-        if !ok {
-            crossed |= self.crossed(1, t, s, u.clone());
+        if let Some(v) = second {
+            crossed |= self.crossed(1, t, s, v);
         }
         if ok && new_sd {
             crossed |= self.crossed(2, t, s, d.clone());
@@ -201,6 +214,121 @@ pub fn fair(auth: &str, redteam: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// OpTC time, seconds since 2019-09-01 00:00 at -04:00 (the exercise's clock): "2019-09-23T09:11:05.476-04:00".
+fn optc_time(x: &str) -> Option<f64> {
+    let n = |a: usize, b: usize| x.get(a..b)?.parse::<f64>().ok();
+    let (off, sign) = (x.len().checked_sub(6)?, if x.get(x.len() - 6..)?.starts_with('-') { -1.0 } else { 1.0 });
+    let off_s = sign * (n(off + 1, off + 3)? * 3600.0 + n(off + 4, off + 6)? * 60.0);
+    (x.get(..8)? == "2019-09-").then_some(())?;
+    Some((n(8, 10)? - 1.0) * 86400.0 + n(11, 13)? * 3600.0 + n(14, 16)? * 60.0 + n(17, off)? - off_s - 4.0 * 3600.0)
+}
+
+/// LMDEval's `deduplicate_flows`: a flow logged at both ends appears once per end. Events of one
+/// five-tuple are (time, outbound, label); equal in and out keeps the outbound ones, all one way keeps
+/// all, otherwise keeps the inbound ones.
+fn dedup(ev: &mut Vec<(f64, bool, u8)>) {
+    let out = ev.iter().filter(|e| e.1).count();
+    if 2 * out == ev.len() {
+        ev.retain(|e| e.1);
+    } else if out != 0 && out != ev.len() {
+        ev.retain(|e| !e.1);
+    }
+}
+
+/// Larroche's (2026) fair protocol on DARPA OpTC (O34): internal FLOW START events from
+/// `tools/optc.py`, deduplicated and mapped to hosts as LMDEval's `extract_optc.py` does, labelled by
+/// event id from its `optc_redteam.csv`. Benign 17-22 Sep, test 23-25 Sep. The flow detector's lines
+/// are each signal's highest count on 20-22 Sep (17-19 warm-up), measured in a first pass with no
+/// line crossable; the second pass scores every test flow by `suspicion`, beside a never-seen
+/// (src, dst) baseline. AP and AUC for all red-team flows and for lateral movement only (other red
+/// flows then count as benign, as LMDEval's --lm-only).
+///
+///     zcat data/optc/flows/*.tsv.gz | flysoc optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json
+pub fn optc(redteam: &str, addresses: &str) -> Result<(), String> {
+    const LINES_FROM: f64 = 19.0 * 86400.0; // 20 Sep
+    const TEST_S: f64 = 22.0 * 86400.0; // 23 Sep
+    let read = |p: &str| std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"));
+    let mut red = HashMap::<String, u8>::new(); // id -> 1 (red), 3 (red, lateral movement)
+    for l in read(redteam)?.lines().skip(1) {
+        let (id, label) = (l.split(',').next().unwrap_or(""), l.rsplit(',').next().unwrap_or(""));
+        red.insert(id.to_string(), if label.trim() == "Lateral movement" { 3 } else { 1 });
+    }
+    let mut host: HashMap<String, String> = serde_json::from_str(&read(addresses)?).map_err(|e| format!("{addresses}: {e}"))?;
+    let mut ips = HashMap::<String, u32>::new();
+    let mut ip_of = |a: &str| { let n = ips.len() as u32; *ips.entry(a.to_string()).or_insert(n) };
+    let mut flows = HashMap::<(u32, u32, u16, u16, u8), Vec<(f64, bool, u8)>>::new();
+    for (i, line) in std::io::stdin().lock().lines().enumerate() {
+        let line = line.map_err(|e| format!("stdin: {e}"))?;
+        let f: Vec<&str> = line.split('\t').collect();
+        let bad = || format!("stdin:{}: not a tools/optc.py line", i + 1);
+        let [ts, id, name, sip, dip, sp, dp, proto, dir] = f[..] else { return Err(bad()) };
+        let t = optc_time(ts).ok_or_else(bad)?;
+        let out = dir == "outbound";
+        host.insert((if out { sip } else { dip }).to_string(), name.to_string());
+        let key = (ip_of(sip), ip_of(dip), sp.parse().map_err(|_| bad())?, dp.parse().map_err(|_| bad())?, proto.parse().map_err(|_| bad())?);
+        flows.entry(key).or_default().push((t, out, red.get(id).copied().unwrap_or(0)));
+    }
+    let mut name = vec![String::new(); ips.len()];
+    for (a, i) in &ips {
+        name[*i as usize] = host.get(a).cloned().unwrap_or_else(|| a.clone());
+    }
+    let mut ev: Vec<(f64, u32, u32, u16, u8)> = Vec::new();
+    for ((s, d, _, dp, _), mut v) in flows {
+        dedup(&mut v);
+        ev.extend(v.into_iter().map(|(t, _, l)| (t, s, d, dp, l)));
+    }
+    ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let red_n = ev.iter().filter(|e| e.4 & 1 == 1 && e.0 >= TEST_S).count();
+    let lm_n = ev.iter().filter(|e| e.4 == 3 && e.0 >= TEST_S).count();
+    eprintln!("{} flows after deduplication, {} hosts or addresses; test: {red_n} red-team flows, {lm_n} lateral movement", ev.len(), name.len());
+
+    let mut warm = Relations { lines: Some([usize::MAX; 3]), ..Default::default() };
+    let mut cleared = false;
+    for &(t, s, d, p, _) in ev.iter().take_while(|e| e.0 < TEST_S) {
+        if t >= LINES_FROM && !cleared {
+            warm.peak.clear();
+            cleared = true;
+        }
+        warm.flow(t, &p.to_string(), &name[s as usize], &name[d as usize]);
+    }
+    let lines = [0, 1, 2].map(|k| warm.peak.iter().filter(|((j, _), _)| *j == k).map(|(_, n)| *n).max().unwrap_or(0));
+    println!("lines from 20-22 Sep: new3 {}, newport {}, newdst {}", lines[0], lines[1], lines[2]);
+
+    let mut r = Relations { lines: Some(lines), ..Default::default() };
+    let (mut ours, mut novel) = ([HashMap::<usize, [u64; 2]>::new(), HashMap::new()], [HashMap::<usize, [u64; 2]>::new(), HashMap::new()]);
+    let mut listed = HashMap::<String, [u64; 2]>::new();
+    let mut seen = HashSet::<(u32, u32)>::new();
+    for &(t, s, d, p, l) in &ev {
+        let new_sd = seen.insert((s, d)) as usize;
+        let src = &name[s as usize];
+        r.flow(t, &p.to_string(), src, &name[d as usize]);
+        if t >= TEST_S {
+            let k = suspicion(&r, t, src);
+            for (j, bad) in [(l & 1) as usize, (l == 3) as usize].into_iter().enumerate() {
+                ours[j].entry(k).or_default()[bad] += 1;
+                novel[j].entry(new_sd).or_default()[bad] += 1;
+            }
+            if k >= 4 {
+                listed.entry(src.clone()).or_default()[(l & 1) as usize] += 1;
+            }
+        }
+    }
+    let mut by: Vec<_> = r.watched.iter().map(|(s, t)| (*t, s.clone(), listed.get(s).copied().unwrap_or_default())).collect();
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (t, s, [neg, pos]) in by {
+        println!("listed {s} on {:.2} Sep: {neg} benign and {pos} red-team test flows after", t / 86400.0 + 1.0);
+    }
+    for (j, labels) in ["all red-team flows", "lateral movement only"].iter().enumerate() {
+        for (det, h) in [("flow relations", &ours[j]), ("never-seen (src, dst)", &novel[j])] {
+            let mut levels: Vec<_> = h.iter().map(|(k, c)| (*k, *c)).collect();
+            levels.sort();
+            let (ap, auc) = ap_auc(levels.clone());
+            println!("{labels}, {det}: AP {ap:.6}  AUC {auc:.4}  per score (benign, malicious): {levels:?}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +375,23 @@ mod tests {
             busy.see(&logon(t0 + 2.0 * H + i as f64, &format!("W{i}"), "S", "B", false));
         }
         assert!(busy.fired["S"][1].0 < t0 + H, "its own past peak raises the bar");
+    }
+
+    #[test]
+    fn optc_preprocessing() {
+        // midnight 23 Sep at -04:00 is day 22; the same instant written in UTC too
+        assert_eq!(optc_time("2019-09-23T00:00:00.000-04:00"), Some(22.0 * 86400.0));
+        assert_eq!(optc_time("2019-09-23T04:00:00.000+00:00"), Some(22.0 * 86400.0));
+        assert_eq!(optc_time("2019-10-01T00:00:00.000-04:00"), None);
+        let mut both = vec![(1.0, true, 0), (1.1, false, 0), (5.0, true, 1), (5.1, false, 1)];
+        dedup(&mut both);
+        assert_eq!(both, vec![(1.0, true, 0), (5.0, true, 1)], "logged at both ends: keep outbound");
+        let mut one = vec![(1.0, false, 0), (2.0, false, 0)];
+        dedup(&mut one);
+        assert_eq!(one.len(), 2, "logged at one end: keep all");
+        let mut odd = vec![(1.0, true, 0), (1.1, false, 0), (2.0, false, 1)];
+        dedup(&mut odd);
+        assert_eq!(odd, vec![(1.1, false, 0), (2.0, false, 1)], "unbalanced: keep inbound");
     }
 
     #[test]

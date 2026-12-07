@@ -166,8 +166,9 @@ cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/c
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
-uv run tools/optc.py data/optc/ids.txt data/optc/flows   # OpTC internal flow starts, ~1 TB streamed, ~1 day (O34)
-cargo test --release            # 40 tests, below
+uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
+zcat data/optc/flows/*.tsv.gz | cargo run --release -- optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json  # fair protocol on OpTC (O34)
+cargo test --release            # 41 tests, below
 ```
 
 `cargo test` checks the encoding (stable odours, history counts, the overlapping count code pinned
@@ -179,7 +180,7 @@ counts not counted as harmless sightings, flies counting independently), the sha
 and quiet shards, bursts standing out), explanations (every count's sentence and technique, no
 claim without fan-out, reasons carried through, the four verdicts of a counterfactual replay and
 which events involve a suspect), the fan-out vote, the logon-relationship detector (quiet known
-logons, two signals, the lasting watchlist, warm-up, each source's own peak; AP and AUC by hand), analyst marks (no marks
+logons, two signals, the lasting watchlist, warm-up, each source's own peak; AP and AUC by hand; OpTC's clock and flow deduplication), analyst marks (no marks
 equals plain play, a mark teaches only the marked fly), and two GPU tests (skipped without `data/fly.bin`). An ignored probe, `memory`, measures how
 long the neurons downstream of the MBONs keep firing (O29).
 The sleep and readout tests were checked against planted bugs (overwriting instead of restoring,
