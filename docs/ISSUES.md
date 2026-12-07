@@ -31,6 +31,15 @@ from Google Drive (about a day). `tools/optc.py` streams it: one file at a time,
 START events exactly as LMDEval's `extract_optc.py` filters them, deletes the raw file, resumes. On
 one 110 MB red-day file it kept 3,716 of 1,759,566 events. Labels: LMDEval's `optc_redteam.csv`
 (event ids), addresses: `optc_known_addresses.json`, both in `data/optc/`.
+**Drive refuses anonymous downloads**: the first run stopped at file 1 with "Too many users have
+viewed or downloaded this file recently" (gdown raises instead of returning, so the loop died); after
+catching it, 3 of 3 files were refused. No mirror exists (only Drive and IEEE DataPort, DOI
+10.21227/edq8-nk52, sign-in needed). `tools/optc.py` now takes an rclone remote and downloads signed
+in, from the same folder (`root_folder_id`).
+**Built**: `flysoc optc <redteam.csv> <addresses.json> < flows` (`relations.rs` `optc`): LMDEval's
+deduplication (`dedup`) and address-to-host mapping, the time parser (`optc_time`), the two passes
+and scores below; test `optc_preprocessing`. In the detector a flow is a logon whose user is the
+destination port (`Relations::flow`), and signal 1 counts new ports instead of failing users.
 **Design, fixed before any OpTC flow is read**: flows carry no user and no failure, so the LANL
 detector's signals cannot all exist; the flow version keeps its form. Per source, distinct values in
 the last hour of: *new3*, flows whose (source, destination), (source, port) and (destination, port)
