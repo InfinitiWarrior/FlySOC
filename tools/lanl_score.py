@@ -48,7 +48,7 @@ def score(slice_, log):
 
     def about(ep):
         start, _, sus = ep
-        for x in sus & red.keys():
+        for x in sorted(sus & red.keys()):  # sorted: set order changes per process (ISSUES D5)
             i = bisect.bisect_left(red[x], start - BEFORE_S)
             if i < len(red[x]) and red[x][i] <= start + AFTER_S:
                 return x
