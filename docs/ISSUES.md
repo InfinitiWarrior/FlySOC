@@ -776,6 +776,8 @@ the active cells' weights toward c x rest instead of rest. That is the timing ru
 *before* an odour potentiates (Handler et al. 2019, Cell; used on the same FlyWire + Shiu LIF model
 by Asis 2026), bounded at 1.8 x rest as there. c = 1.8 was fixed from the papers, not tuned. Test:
 `a_dream_strengthens_what_it_smells_and_forgets_nothing`.
+**Proved** (Lean, `train_and_dream_bounded`): training and dream seconds in any order keep every
+weight in (0, c x rest]. The old bound (0, rest] holds for training only.
 **Diagnostic** (`data/runs/o33/diag.txt`): summed output weight 66.4% to 79.4% of rest, 70,757
 synapses moved (O31 rule: 85.3%, 152,331). Thresholds rose about as much as O31's (network fly
 30.7 to 823 MBON spikes/s; O31 736): the attack cells now fire louder than anything calm.
@@ -1475,3 +1477,29 @@ the key holds the binary, so the stale binary found its own stale cache.
 (`dreamt ... synapses moved`), which differs between the rules, so the binary is visible in the log.
 **Lesson**: an experiment whose result equals the old one to the digit has probably not run the new
 code. Print something from the new code path.
+
+### D5. Nothing pinned the inputs, and the LANL slices could not be rebuilt (P7)
+**Symptom**: the README downloaded the connectome from the `main` branches of two GitHub repos;
+`flywire_annotations` last changed its file on 2026-09-29, so a later clone could silently convert a
+different brain. The time windows of the 21 LANL slices were written nowhere in the repo (the files'
+times start at 0), so no one could rebuild `train`, `eval_*` or `final_*`.
+**Fix**: `tools/setup.sh` downloads at pinned commits (Shiu `61555bc`/`fc682c4`, annotations
+`a83b277`, the exact bytes behind every result) and checks every input and output against
+`tools/data.sha256`. `tools/lanl_slices.sh` holds the windows, recovered from the session logs that
+made the slices. `.github/workflows/ci.yml` runs the tests, `setup.sh`, `lake build` with an axiom
+audit, and a check that the README's copy of the proofs is `proofs/FlySOC.lean`.
+**Checked**: rebuilt in a scratch directory, `fly.bin`, `fly.json` and all 23 synthetic files are
+byte-identical; a fresh clone runs `setup.sh` in 22 s and passes 41 tests. 17 of 21 LANL slices
+rebuild byte for byte. The other 4 (`calib`, `final_1`-`3`, made first) say `"result": "success"`
+where `tools/lanl.py` now writes `"ok"`, and nothing else differs. `train.jsonl` says `"ok"` and the
+auth odour hashes `result=...`, so this could have changed the published LANL final numbers. It did
+not: on the old and the rebuilt `final_1`-`3` the cluster's alerts and every fly's log are
+byte-identical (`data/runs/d5/`), because no cluster fly smells that component. The manifest holds
+the rebuilt files' hashes; the old ones are kept as they were.
+Training is deterministic too: a cold training in the fresh clone and one in this tree (after a
+rebuild, so a new cache key) gave byte-identical holdout alerts (447) and scorecards.
+**Also found**: `tools/lanl_score.py` named the first suspect it met in a Python set, whose order
+changes per process: the same fly log printed "U66@DOM1" in one run and "C17693" in the next. The
+counts never depended on it. It now takes the suspects in sorted order.
+**Lesson**: a result is reproducible only if its inputs are pinned by hash and the commands that made
+them are in the repo. Recovering them from logs worked this time, by luck.

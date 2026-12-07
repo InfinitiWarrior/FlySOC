@@ -1,0 +1,29 @@
+# Phase 7: every push checks the code, the data pipeline's determinism, the proofs and that the
+# README's copy of the proofs is the file Lean checked. No GPU on the runners: the two GPU tests skip
+# themselves without data/fly.bin, so the rust job runs before any data exists.
+name: ci
+on: [push, pull_request]
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release
+  data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sh tools/setup.sh   # pinned downloads, conversion, generators, all checked by sha256
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: README embeds proofs/FlySOC.lean verbatim
+        run: diff <(awk '/^```lean$/{f=1;next} f&&/^```$/{exit} f' README.md) proofs/FlySOC.lean
+        shell: bash
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          axiom-audit: true   # the README's claim: only propext, Classical.choice, Quot.sound

@@ -52,7 +52,8 @@ data set, are in [Real data](#real-data-lanl).
   an alert within 2 minutes. Red then evolved against leads: slowing every stage at once, spray
   included, still reaches 0.84 of the kill chain on unseen backgrounds (O13; measured before Phase 9): blue's next round.
 - Phase 5, in progress: Lean 4 proofs, checked with no `sorry`, of the encoding, the learning rule
-  and the coordinator: weights stay in $(0, w^0]$ over any training run, and no single fly can
+  and the coordinator: weights stay in $(0, w^0]$ over any training run (in $(0, c\,w^0]$ with
+  timing-rule dreams, O33), and no single fly can
   raise an incident or a lead ([Lean 4](#lean-4-what-is-proved-phase-5)). About every trained
   fly: training can only quiet an odour through Kenyon cells that harmless traffic also lit, so an
   odour made of cells it never lit drives the trained fly exactly as hard as the untrained one.
@@ -116,7 +117,12 @@ data set, are in [Real data](#real-data-lanl).
   the cause (identity fly: 25 of 27 confirmed on synthetic final, measured before O20). The neural path (which neurons
   carried an alarm) is left for Phase 6's view.
 - Phase 6, not started beyond the viewer: the full 3D view.
-- Phase 7, not started: packaging.
+- Phase 7, done for reproducibility: `tools/setup.sh` downloads the connectome at pinned commits and
+  checks every input and output by sha256 (`tools/data.sha256`); the conversion, both generators,
+  17 of 21 LANL slices (`tools/lanl_slices.sh`; the other 4 differ in one token that no fly
+  smells) and cold training all rebuild byte for byte; CI runs the tests, the data check, Lean with
+  an axiom audit and the README's proof copy (D5). From a fresh clone to the first alerts takes
+  about 3 minutes ([Quickstart](#quickstart)). Not done: binaries for download.
 
 ### Roadmap: phases added after Phase 7
 
@@ -135,6 +141,21 @@ Order of work: 8, 9, 10, 11, then the rest of Phases 5-7, then 12. Phases 13 and
 Every problem we hit, its cause and its fix is logged in [docs/ISSUES.md](docs/ISSUES.md), with the
 open issues first.
 
+## Quickstart
+
+From a fresh clone to the first alerts in about 3 minutes (measured: 22 s setup, 20 s build, 2 min
+21 s training, calibration and the run; later runs load the trained cluster from `data/cache/`):
+
+```sh
+git clone https://github.com/InfinitiWarrior/FlySOC && cd FlySOC
+sh tools/setup.sh                    # pinned downloads, every file checked by sha256
+cargo run --release -- cluster data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > alerts.jsonl
+```
+
+stderr shows each fly's scorecard (both holdout intrusions caught, no false seconds); each line of
+`alerts.jsonl` says which flies fired, whom they name and why, e.g. *"identity fly at 1.8x its
+threshold: 5 distinct users failed to log in from 10.0.0.15 in 15 minutes"* (T1110.003).
+
 ## Requirements
 
 - A Vulkan-capable GPU (developed on an RTX 4090; one process uses about 210 MiB of GPU memory).
@@ -147,16 +168,13 @@ open issues first.
 ## Run
 
 ```sh
-# one-time data download (public) and conversion -> data/fly.bin (64 MB) + data/fly.json
-mkdir -p data/raw && cd data/raw
-curl -LO https://github.com/philshiu/Drosophila_brain_model/raw/main/Connectivity_783.parquet
-curl -LO https://github.com/philshiu/Drosophila_brain_model/raw/main/Completeness_783.csv
-curl -L -o annotations.tsv https://github.com/flyconnectome/flywire_annotations/raw/main/supplemental_files/Supplemental_file1_neuron_annotations.tsv
-cd ../.. && uv run tools/convert.py
-python3 tools/gen_traffic.py    # port scan telemetry -> data/telemetry/
-python3 tools/gen_intrusion.py  # multi-stage intrusion telemetry -> data/telemetry/cluster_*
-                                #   (cluster_calib.jsonl: benign traffic for the cluster's thresholds)
-                                #   (train, test, holdout, and 5+5 files for choosing / reporting)
+sh tools/setup.sh   # one time, ~20 s: connectome at pinned commits -> data/fly.bin + fly.json,
+                    #   synthetic telemetry -> data/telemetry/, every file checked by sha256
+                    #   against tools/data.sha256 (the bytes behind every result here)
+# what it runs: uv run tools/convert.py; python3 tools/gen_traffic.py (port scans);
+#   python3 tools/gen_intrusion.py (multi-stage intrusions: cluster_calib for thresholds,
+#   train, test, holdout, and 5+5 files for choosing / reporting)
+sh tools/lanl_slices.sh   # every LANL slice, once LANL is unpacked in data/lanl/ (~2 min, 9 GB)
 
 cargo run --release            # whole-brain viewer
 cargo run --release -- bench   # 1 s of whole-brain fly time, headless
@@ -500,6 +518,7 @@ Everything below is checked by Lean 4.35.0 with Mathlib (`proofs/FlySOC.lean`, n
 | `code_eq_Ico`, `code_disjoint`, `code_overlap` | below the cap a code is 4 consecutive glomeruli, and $\lvert G(b) \cap G(b')\rvert = \max(0,\, 4 - \lvert b - b'\rvert)$ |
 | `fineBucket_mono`, `fine_separates_small` | the fine scale of history-only flies (O20) never ranks more distinct values lower; 5 failed users sit 3 buckets from 2 (sharing 1 glomerulus), against 1 bucket (sharing 3) on the power-of-two scale |
 | `learn_bounded`, `train_bounded`, `train_bounded_from` | every learning step, and so every training run of any length from any start in $(0, w^0_j]$, keeps $0 < w_j \le w^0_j$ |
+| `learnCap`, `learn_eq_learnCap`, `learnCap_bounded`, `train_and_dream_bounded` | the rule as coded has a cap $c$ (O33): training is $c = 1$, so `learn` is a special case, and dreams are $\rho = 0$, $c = 1.8$; training and dream seconds in any order keep $0 < w_j \le c\,w^0_j$. Dreams can raise a weight above rest, so with `FLYSOC_DREAM_CAP` set the trained-fly theorems below speak about training only |
 | `seen_le_safe`, `freq_mem` | sleep's frequency is a fraction: $A_j \le S_j$, so $f_j \in [0, 1]$ |
 | `floor_bounded`, `sleep_bounded` | the floor lies in $[w^0_j e^{-1/r}, w^0_j]$; after sleep $w^0_j e^{-1/r} \le w_j \le w^0_j$ |
 | `sleep_never_lowers`, `sleep_keeps_day_learning` | sleep only gives weight back; above the floor the day's weight stays exactly (O17) |
@@ -683,6 +702,66 @@ theorem train_bounded_from {ρ ηs ηr w0 : ℝ}
   induction seconds with
   | nil => intro w hw; exact hw
   | cons s l ih => intro w hw; exact ih _ (learn_bounded hρ hs hr hw)
+
+/-- The rule with a cap (`MushroomBody::learn` as written, O33): an attack second pulls the weight
+toward `c * w0`. Training is `ρ = RECOVERY, c = 1`; a dream (`dreaming = Some(c)`) is `ρ = 0`. -/
+noncomputable def learnCap (ρ ηs ηr c w0 w : ℝ) (α : ℕ) (safe : Bool) : ℝ :=
+  let w := w + ρ * (w0 - w)
+  if α = 0 then w
+  else if safe then w * (1 - ηs) ^ α
+  else c * w0 + (w - c * w0) * (1 - ηr) ^ α
+
+theorem learn_eq_learnCap (ρ ηs ηr w0 w : ℝ) (α : ℕ) (safe : Bool) :
+    learn ρ ηs ηr w0 w α safe = learnCap ρ ηs ηr 1 w0 w α safe := by
+  simp [learn, learnCap]
+
+/-- One second with cap `c'` keeps a weight in (0, c w0] for any `1 ≤ c' ≤ c`. -/
+theorem learnCap_bounded {ρ ηs ηr c c' w0 w : ℝ} {α : ℕ} {safe : Bool}
+    (hρ : 0 ≤ ρ ∧ ρ ≤ 1) (hs : 0 ≤ ηs ∧ ηs < 1) (hr : 0 ≤ ηr ∧ ηr ≤ 1)
+    (hc : 1 ≤ c' ∧ c' ≤ c) (hw0 : 0 < w0) (hw : 0 < w ∧ w ≤ c * w0) :
+    0 < learnCap ρ ηs ηr c' w0 w α safe ∧ learnCap ρ ηs ηr c' w0 w α safe ≤ c * w0 := by
+  obtain ⟨hρ0, hρ1⟩ := hρ
+  obtain ⟨hw1, hw2⟩ := hw
+  have hcw : w0 ≤ c * w0 := by nlinarith
+  have h1 : 0 < w + ρ * (w0 - w) := by
+    rcases eq_or_lt_of_le hρ1 with h | h
+    · subst h; linarith
+    · nlinarith [mul_pos (sub_pos.2 h) hw1, mul_nonneg hρ0 hw0.le]
+  have h2 : w + ρ * (w0 - w) ≤ c * w0 := by nlinarith
+  unfold learnCap
+  split_ifs with hα hsafe
+  · exact ⟨h1, h2⟩
+  · have hk : 0 < (1 - ηs) ^ α := pow_pos (by linarith [hs.2]) α
+    have hk1 : (1 - ηs) ^ α ≤ 1 := pow_le_one₀ (by linarith [hs.2]) (by linarith [hs.1])
+    exact ⟨mul_pos h1 hk, by nlinarith⟩
+  · have hk : 0 ≤ (1 - ηr) ^ α := pow_nonneg (by linarith [hr.2]) α
+    have hk1 : (1 - ηr) ^ α ≤ 1 := pow_le_one₀ (by linarith [hr.2]) (by linarith [hr.1])
+    have hc'w : 0 < c' * w0 := by nlinarith
+    have hc'c : c' * w0 ≤ c * w0 := by nlinarith
+    -- c' w0 + (w₁ - c' w0) k = (1 - k) c' w0 + k w₁: between two numbers in (0, c w0]
+    constructor <;>
+      nlinarith [mul_nonneg hk (le_of_lt h1), mul_nonneg (sub_nonneg.2 hk1) (le_of_lt hc'w)]
+
+/-- Training seconds (`false`) and dream seconds (`true`, cap `c`) in any order keep every weight in
+(0, c w0]: dreams can raise a weight above rest, never beyond the cap. -/
+theorem train_and_dream_bounded {ρ ηs ηr c w0 : ℝ}
+    (hρ : 0 ≤ ρ ∧ ρ ≤ 1) (hs : 0 ≤ ηs ∧ ηs < 1) (hr : 0 ≤ ηr ∧ ηr ≤ 1)
+    (hc : 1 ≤ c) (hw0 : 0 < w0)
+    (seconds : List (ℕ × Bool × Bool)) :
+    ∀ w : ℝ, 0 < w ∧ w ≤ c * w0 →
+      let step := fun w (s : ℕ × Bool × Bool) =>
+        if s.2.2 then learnCap 0 ηs ηr c w0 w s.1 s.2.1 else learnCap ρ ηs ηr 1 w0 w s.1 s.2.1
+      0 < seconds.foldl step w ∧ seconds.foldl step w ≤ c * w0 := by
+  induction seconds with
+  | nil => intro w hw; exact hw
+  | cons s l ih =>
+    intro w hw
+    apply ih
+    by_cases hd : s.2.2
+    · simp only [hd, ite_true]
+      exact learnCap_bounded ⟨le_rfl, zero_le_one⟩ hs hr ⟨hc, le_rfl⟩ hw0 hw
+    · simp only [hd]
+      exact learnCap_bounded hρ hs hr ⟨le_rfl, hc⟩ hw0 hw
 
 /-! ## Sleep (`MushroomBody::sleep`, Phase 10)
 
@@ -1757,7 +1836,12 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `src/sim.rs`, `src/sim.wgsl` | GPU spiking simulation (event-driven LIF, delay ring, plastic synapses) |
 | `src/detect.rs` | Event encoding, the specialist circuit, learning and the single-fly detector |
 | `src/cluster.rs` | Specialists, coordinator, incident rules, cases, training cache, `watch` driver |
+| `src/relations.rs` | The logon-relationship detector (no fly), the fair protocols on LANL and OpTC (O25-O34) |
 | `src/view.rs`, `src/view.wgsl` | 3D viewer and offscreen snapshots |
+| `tools/setup.sh`, `tools/data.sha256` | Phase 7: pinned downloads, conversion and generation, every file checked by sha256 (D5) |
+| `tools/lanl_slices.sh` | Every LANL slice's time window, rebuilt from `data/lanl/` (D5) |
+| `tools/optc.py` | DARPA OpTC internal flow starts, streamed from ~1 TB of eCAR (O34) |
+| `.github/workflows/ci.yml` | Tests, data checksums, Lean with an axiom audit, README proof copy |
 | `tools/convert.py` | FlyWire export → `data/fly.bin` |
 | `tools/gen_traffic.py`, `tools/gen_intrusion.py` | Synthetic telemetry with labelled attacks and benign look-alikes |
 | `tools/red.py` | Phase 4 red team: evolves the intrusion, retrains blue |
@@ -1766,6 +1850,7 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/attribution.py` | Entity-aware scoring of JSON alerts as an analyst's queue: precision per alert (M10) |
 | `tools/cases.py` | Scores the cases the coordinator groups alerts into (O14) |
 | `tools/lanl.py`, `tools/lanl_score.py` | LANL slices → FlySOC telemetry; per-fly alarms scored by the entity they name |
+| `tools/lanl_relations.py` | Python reference for `flysoc relations`, with its self-checks (O25) |
 | `tools/baselines.py` | Phase 8: plain counts and an isolation forest, scored like the flies |
 | `proofs/FlySOC.lean` | Phase 5: Lean 4 proofs about the encoding, learning and coordinator |
 | `docs/ISSUES.md` | Every problem, its cause and fix |

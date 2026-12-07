@@ -126,6 +126,66 @@ theorem train_bounded_from {ρ ηs ηr w0 : ℝ}
   | nil => intro w hw; exact hw
   | cons s l ih => intro w hw; exact ih _ (learn_bounded hρ hs hr hw)
 
+/-- The rule with a cap (`MushroomBody::learn` as written, O33): an attack second pulls the weight
+toward `c * w0`. Training is `ρ = RECOVERY, c = 1`; a dream (`dreaming = Some(c)`) is `ρ = 0`. -/
+noncomputable def learnCap (ρ ηs ηr c w0 w : ℝ) (α : ℕ) (safe : Bool) : ℝ :=
+  let w := w + ρ * (w0 - w)
+  if α = 0 then w
+  else if safe then w * (1 - ηs) ^ α
+  else c * w0 + (w - c * w0) * (1 - ηr) ^ α
+
+theorem learn_eq_learnCap (ρ ηs ηr w0 w : ℝ) (α : ℕ) (safe : Bool) :
+    learn ρ ηs ηr w0 w α safe = learnCap ρ ηs ηr 1 w0 w α safe := by
+  simp [learn, learnCap]
+
+/-- One second with cap `c'` keeps a weight in (0, c w0] for any `1 ≤ c' ≤ c`. -/
+theorem learnCap_bounded {ρ ηs ηr c c' w0 w : ℝ} {α : ℕ} {safe : Bool}
+    (hρ : 0 ≤ ρ ∧ ρ ≤ 1) (hs : 0 ≤ ηs ∧ ηs < 1) (hr : 0 ≤ ηr ∧ ηr ≤ 1)
+    (hc : 1 ≤ c' ∧ c' ≤ c) (hw0 : 0 < w0) (hw : 0 < w ∧ w ≤ c * w0) :
+    0 < learnCap ρ ηs ηr c' w0 w α safe ∧ learnCap ρ ηs ηr c' w0 w α safe ≤ c * w0 := by
+  obtain ⟨hρ0, hρ1⟩ := hρ
+  obtain ⟨hw1, hw2⟩ := hw
+  have hcw : w0 ≤ c * w0 := by nlinarith
+  have h1 : 0 < w + ρ * (w0 - w) := by
+    rcases eq_or_lt_of_le hρ1 with h | h
+    · subst h; linarith
+    · nlinarith [mul_pos (sub_pos.2 h) hw1, mul_nonneg hρ0 hw0.le]
+  have h2 : w + ρ * (w0 - w) ≤ c * w0 := by nlinarith
+  unfold learnCap
+  split_ifs with hα hsafe
+  · exact ⟨h1, h2⟩
+  · have hk : 0 < (1 - ηs) ^ α := pow_pos (by linarith [hs.2]) α
+    have hk1 : (1 - ηs) ^ α ≤ 1 := pow_le_one₀ (by linarith [hs.2]) (by linarith [hs.1])
+    exact ⟨mul_pos h1 hk, by nlinarith⟩
+  · have hk : 0 ≤ (1 - ηr) ^ α := pow_nonneg (by linarith [hr.2]) α
+    have hk1 : (1 - ηr) ^ α ≤ 1 := pow_le_one₀ (by linarith [hr.2]) (by linarith [hr.1])
+    have hc'w : 0 < c' * w0 := by nlinarith
+    have hc'c : c' * w0 ≤ c * w0 := by nlinarith
+    -- c' w0 + (w₁ - c' w0) k = (1 - k) c' w0 + k w₁: between two numbers in (0, c w0]
+    constructor <;>
+      nlinarith [mul_nonneg hk (le_of_lt h1), mul_nonneg (sub_nonneg.2 hk1) (le_of_lt hc'w)]
+
+/-- Training seconds (`false`) and dream seconds (`true`, cap `c`) in any order keep every weight in
+(0, c w0]: dreams can raise a weight above rest, never beyond the cap. -/
+theorem train_and_dream_bounded {ρ ηs ηr c w0 : ℝ}
+    (hρ : 0 ≤ ρ ∧ ρ ≤ 1) (hs : 0 ≤ ηs ∧ ηs < 1) (hr : 0 ≤ ηr ∧ ηr ≤ 1)
+    (hc : 1 ≤ c) (hw0 : 0 < w0)
+    (seconds : List (ℕ × Bool × Bool)) :
+    ∀ w : ℝ, 0 < w ∧ w ≤ c * w0 →
+      let step := fun w (s : ℕ × Bool × Bool) =>
+        if s.2.2 then learnCap 0 ηs ηr c w0 w s.1 s.2.1 else learnCap ρ ηs ηr 1 w0 w s.1 s.2.1
+      0 < seconds.foldl step w ∧ seconds.foldl step w ≤ c * w0 := by
+  induction seconds with
+  | nil => intro w hw; exact hw
+  | cons s l ih =>
+    intro w hw
+    apply ih
+    by_cases hd : s.2.2
+    · simp only [hd, ite_true]
+      exact learnCap_bounded ⟨le_rfl, zero_le_one⟩ hs hr ⟨hc, le_rfl⟩ hw0 hw
+    · simp only [hd]
+      exact learnCap_bounded hρ hs hr ⟨le_rfl, hc⟩ hw0 hw
+
 /-! ## Sleep (`MushroomBody::sleep`, Phase 10)
 
 By day each synapse counts the safe seconds (`safe`) and those in which its Kenyon cell fired

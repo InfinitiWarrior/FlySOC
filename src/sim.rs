@@ -111,7 +111,7 @@ impl Fly {
     /// Reads each section straight into its own Vec, so the file is never in memory twice.
     pub fn load(path: &str) -> Result<(Self, Synapses), String> {
         use std::io::Read;
-        let err = |e: std::io::Error| format!("{path}: {e} (run `uv run tools/convert.py`)");
+        let err = |e: std::io::Error| format!("{path}: {e} (run `sh tools/setup.sh`)");
         let mut file = std::fs::File::open(path).map_err(err)?;
         let mut read = |len: usize| -> Result<Vec<u32>, String> {
             let mut v = vec![0u32; len];
