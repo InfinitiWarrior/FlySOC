@@ -166,6 +166,7 @@ cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/c
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
+uv run tools/optc.py data/optc/ids.txt data/optc/flows   # OpTC internal flow starts, ~1 TB streamed, ~1 day (O34)
 cargo test --release            # 40 tests, below
 ```
 
