@@ -16,6 +16,32 @@ Phases follow the design notes' roadmap: P0 viewer, P1 encoding, P2 learning, P3
 
 ## Open
 
+### O34. A blind second dataset: DARPA OpTC under Larroche's fair protocol (P8, open)
+**Why**: everything the relationship detector does was chosen on LANL (O25-O27), and LANL holds one
+intrusion. AP 41% (O32) is one success on the data it was designed on. OpTC (DARPA, 2019: 500
+Windows hosts, 6 benign days 17-22 Sep, red team 23-25 Sep) is the other dataset in Larroche
+(arXiv 2607.29390), with published fair numbers: on 1,354 malicious flows (244 lateral movement)
+out of 36.2 million, Pikachu / Euler / Argus score AP 0.01% / 0.00% / 0.01% on lateral movement only
+(AUC 50.7 / 52.9 / 43.2) and 0.52% / 0.51% / 3.36% on all red-team flows (AUC 86.0 / 84.3 / 79.8).
+**Found so far**: OpTC's `ecar-bro/` folder (156 files, ~83 MB each) is the cheap one, but it holds
+the flows Bro saw, which are internal-to-external: on SysClient0201's red day 218,505 events, all
+from 142.x to outside addresses, none of them labelled. The protocol needs internal FLOW START events
+from the endpoint data in `ecar/`: 366 files of 0.1-4.1 GB, about 1 TB compressed, about 11 MB/s
+from Google Drive (about a day). `tools/optc.py` streams it: one file at a time, keeps internal FLOW
+START events exactly as LMDEval's `extract_optc.py` filters them, deletes the raw file, resumes. On
+one 110 MB red-day file it kept 3,716 of 1,759,566 events. Labels: LMDEval's `optc_redteam.csv`
+(event ids), addresses: `optc_known_addresses.json`, both in `data/optc/`.
+**Design, fixed before any OpTC flow is read**: flows carry no user and no failure, so the LANL
+detector's signals cannot all exist; the flow version keeps its form. Per source, distinct values in
+the last hour of: *new3*, flows whose (source, destination), (source, port) and (destination, port)
+were all never seen; *newdst*, destinations never reached from it; *newport*, destination ports it
+never used. Lines are each signal's highest count on the last two benign days (20-22 Sep), after
+17-19 Sep as warm-up, as O25 took them from LANL's red-free days 3-4. Two signals above line and own
+peak within the hour list the source; score per flow is `suspicion` as on LANL; learning from every
+flow. Scored on 23-25 Sep, per flow, AP and AUC for lateral movement only and for all labels, with
+LMDEval's deduplication and address-to-host mapping, beside a never-seen (source, destination)
+baseline. Nothing is tuned on the test days; if it fails, it is reported as failed.
+
 ### O1. The team does not beat the single fly on everything (P3)
 **Symptom**: on the final set (10 intrusions, 50 look-alikes, never used for choices), the default
 rule D (the team confirms the single fly) catches 10/10 at a median +89 s, with 20/50 look-alikes
