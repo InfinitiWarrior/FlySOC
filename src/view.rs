@@ -40,6 +40,10 @@ pub trait Driver {
     /// Window title text.
     fn status(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, speed: u32) -> String;
     fn key(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, key: &str);
+    /// New per-point highlight (0..1, one per scene point; empty: none), if it changed (Phase 6).
+    fn glow(&mut self) -> Option<Vec<f32>> {
+        None
+    }
 }
 
 pub fn run(driver: Box<dyn Driver>) -> Result<(), String> {
@@ -78,6 +82,8 @@ struct Renderer {
     bind: wgpu::BindGroup,
     points: u32,
     per_fly: u32,
+    glow: wgpu::Buffer,
+    path: bool, // a path is lit: everything else is dimmed
 }
 
 /// Camera position on a sphere around the origin.
@@ -98,6 +104,7 @@ impl Renderer {
         let pos = init("pos", bytemuck::cast_slice(&scene.pos), U::STORAGE);
         let colour = init("colour", bytemuck::cast_slice(&scene.colour), U::STORAGE);
         let index = init("index", bytemuck::cast_slice(&scene.index), U::STORAGE);
+        let glow = init("glow", bytemuck::cast_slice(&vec![0f32; scene.colour.len()]), U::STORAGE | U::COPY_DST);
 
         let module = device.create_shader_module(wgpu::include_wgsl!("view.wgsl"));
         let add = wgpu::BlendComponent {
@@ -133,13 +140,20 @@ impl Renderer {
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view"),
             layout: &pipe.get_bind_group_layout(0),
-            entries: &[&cam, &pos, &colour, &sim.last, &sim.clock, &index]
+            entries: &[&cam, &pos, &colour, &sim.last, &sim.clock, &index, &glow]
                 .iter()
                 .enumerate()
                 .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
                 .collect::<Vec<_>>(),
         });
-        Self { cam, pipe, bind, points: scene.colour.len() as u32, per_fly: scene.per_fly }
+        Self { cam, pipe, bind, points: scene.colour.len() as u32, per_fly: scene.per_fly, glow, path: false }
+    }
+
+    /// Lights a path (Phase 6): `g` per point, or empty to clear.
+    fn set_glow(&mut self, queue: &wgpu::Queue, g: &[f32]) {
+        self.path = !g.is_empty();
+        let zeros = vec![0f32; self.points as usize];
+        queue.write_buffer(&self.glow, 0, bytemuck::cast_slice(if g.is_empty() { &zeros } else { g }));
     }
 
     /// `steps`: simulation steps since the last frame, which sets how long a flash lasts.
@@ -149,7 +163,7 @@ impl Renderer {
         let decay = (steps.max(STEPS_PER_MS) * 12) as f32; // a flash lasts ~12 frames at any speed
         let mut cam: Vec<u32> = vp.to_cols_array().iter().map(|x| x.to_bits()).collect();
         cam.extend([0.004f32.to_bits(), aspect.to_bits(), decay.to_bits(), self.per_fly]);
-        cam.extend([alarm, 0, 0, 0]);
+        cam.extend([alarm, self.path as u32, 0, 0]);
         queue.write_buffer(&self.cam, 0, bytemuck::cast_slice(&cam));
 
         let mut enc = device.create_command_encoder(&Default::default());
@@ -182,10 +196,13 @@ pub fn snapshot(mut driver: Box<dyn Driver>, frames: u32, out: &str, (w, h): (u3
     driver.start(&device, &queue);
     let scene = driver.scene();
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let renderer = Renderer::new(&device, &scene, driver.sim(), format);
+    let mut renderer = Renderer::new(&device, &scene, driver.sim(), format);
     let mut steps = 0;
     for _ in 0..frames {
         steps = driver.frame(&device, &queue, scene.speed);
+        if let Some(g) = driver.glow() {
+            renderer.set_glow(&queue, &g);
+        }
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("snapshot"),
@@ -257,6 +274,9 @@ impl App {
             _ => return,
         };
         let steps = if self.paused { 0 } else { self.driver.frame(&g.device, &g.queue, self.speed) };
+        if let Some(glow) = self.driver.glow() {
+            g.renderer.set_glow(&g.queue, &glow);
+        }
         let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
         let view = frame.texture.create_view(&Default::default());
         let camera = Camera { yaw: self.yaw, pitch: self.pitch, dist: self.dist };

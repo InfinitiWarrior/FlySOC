@@ -836,6 +836,9 @@ not whether it was right. Moving more flies to counts (Phase 9 did it for identi
 trace points at; the network fly needs its names to tell the scanner from an attacker.
 **Caveat**: proportional attribution ignores inhibition and spike timing; it is not a
 counterfactual. "Attack" means an intrusion event in the last 60 s, not that the fly named it.
+**Live**: `watch` lights the same trace for red flies (P key, `FLYSOC_WATCH_PATH`; `Paths` in
+`cluster.rs`, `path_glow` in `view.wgsl`, `docs/watch_path.png`). The shader's local `glow` would
+have shadowed a buffer of that name, so the buffer is `path_glow`.
 **Tooling note**: the first run was stopped after a rebuild changed the binary mid-loop (D4's trap):
 everything reported comes from one binary, rerun from scratch.
 

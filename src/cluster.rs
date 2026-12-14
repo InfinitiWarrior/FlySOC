@@ -497,6 +497,47 @@ pub fn run(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), St
     Ok(())
 }
 
+/// Phase 6: the excitatory synapses an alarm's drive is handed back along, receptors -> ALPNs and
+/// ALPNs -> Kenyon cells, in one fly's circuit (local indices).
+pub struct Paths {
+    pn_kc: Vec<(u32, u32, f32)>,
+    orn_pn: Vec<(u32, u32, f32)>,
+}
+
+impl Paths {
+    pub fn new(circuit: &Fly, syn: &Synapses) -> Self {
+        let member = |c: &str| {
+            let mut v = vec![false; circuit.n as usize];
+            circuit.of_class(c).into_iter().for_each(|i| v[i as usize] = true);
+            v
+        };
+        let (orn, alpn, kc) = (member("olfactory"), member("ALPN"), member("Kenyon_Cell"));
+        let edges = |from: &[bool], to: &[bool]| -> Vec<(u32, u32, f32)> {
+            let mut e = Vec::new();
+            for i in (0..circuit.n as usize).filter(|&i| from[i]) {
+                for &x in &syn.syn[syn.row_ptr[i] as usize..syn.row_ptr[i + 1] as usize] {
+                    let (post, count) = (x & crate::sim::POST, x as i32 >> crate::sim::POST_BITS);
+                    if to[post as usize] && count > 0 {
+                        e.push((i as u32, post, count as f32));
+                    }
+                }
+            }
+            e
+        };
+        Self { pn_kc: edges(&alpn, &kc), orn_pn: edges(&orn, &alpn) }
+    }
+
+    /// One second of fly `f`: its MBON drive per [receptor, ALPN, Kenyon cell, MBON], and the drive
+    /// lost at the Kenyon cells and at the ALPNs (no active input).
+    pub fn second(&self, mb: &MushroomBody, fired: &[u32], f: usize, n: u32) -> ([Vec<f64>; 4], f64, f64) {
+        let at = |i: u32| fired[(i + f as u32 * n) as usize] as f64;
+        let (kc, mbon) = mb.kc_drive(fired, f, n);
+        let (pn, l1) = detect::credit(&kc, &self.pn_kc, at);
+        let (rec, l2) = detect::credit(&pn, &self.orn_pn, at);
+        ([rec, pn, kc, mbon], l1, l2)
+    }
+}
+
 /// Phase 6: the neural path behind each new alarm episode of each fly. Plays `events` as `watch`
 /// does and, when a fly starts an episode (60 s after its last alarm), hands its MBON drive back
 /// through the network: to Kenyon cells by their output weights x spikes (`kc_drive`), to the
@@ -512,25 +553,7 @@ pub fn path(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), S
     }
     let events = detect::read_events(events)?;
     let (circuit, syn) = detect::circuit(fly, &syn);
-    let member = |c: &str| {
-        let mut v = vec![false; circuit.n as usize];
-        circuit.of_class(c).into_iter().for_each(|i| v[i as usize] = true);
-        v
-    };
-    let (orn, alpn, kc) = (member("olfactory"), member("ALPN"), member("Kenyon_Cell"));
-    let edges = |from: &[bool], to: &[bool]| -> Vec<(u32, u32, f32)> {
-        let mut e = Vec::new();
-        for i in (0..circuit.n as usize).filter(|&i| from[i]) {
-            for &x in &syn.syn[syn.row_ptr[i] as usize..syn.row_ptr[i + 1] as usize] {
-                let (post, count) = (x & crate::sim::POST, x as i32 >> crate::sim::POST_BITS);
-                if to[post as usize] && count > 0 {
-                    e.push((i as u32, post, count as f32));
-                }
-            }
-        }
-        e
-    };
-    let (pn_kc, orn_pn) = (edges(&alpn, &kc), edges(&orn, &alpn));
+    let paths = Paths::new(&circuit, &syn);
     let (_, device, queue) = crate::sim::device(&crate::sim::instance(None), None);
     let c = build(&device, &queue, circuit, syn, train, false)?;
     let n = c.circuit.n;
@@ -577,10 +600,7 @@ pub fn path(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), S
             let mut comps = std::collections::HashMap::<(String, bool), f64>::new();
             for (age, (fired, smelled)) in recent.iter().rev().enumerate() {
                 let weight = a * (1.0 - a).powi(age as i32);
-                let at = |i: u32| fired[(i + f as u32 * n) as usize] as f64;
-                let (k, out) = c.mb.kc_drive(fired, f, n);
-                let (pn, l1) = detect::credit(&k, &pn_kc, at);
-                let (rec, l2) = detect::credit(&pn, &orn_pn, at);
+                let ([rec, pn, k, out], l1, l2) = paths.second(&c.mb, fired, f, n);
                 drive += weight * k.iter().sum::<f64>();
                 (lost_kc, lost_pn) = (lost_kc + weight * l1, lost_pn + weight * l2);
                 k.iter().enumerate().for_each(|(i, x)| kcs[i] += weight * x);
@@ -886,6 +906,11 @@ pub struct Watch {
     incident: Option<(&'static str, f32, String, usize)>, // tier, confidence, entity, case
     logged: String, // last terminal log line, minus the time
     loop_started: Option<std::time::Instant>,
+    paths: Paths,
+    /// Phase 6, P key: per simulated fly, its per-layer drive averaged like the evidence; lit for
+    /// the alarmed flies. None: paths off.
+    path: Option<Vec<[Vec<f64>; 4]>>,
+    glow: Option<Vec<f32>>, // for the renderer, when it changed
 }
 
 /// How long a label stays "happening" after its last event: stages like the slow scan only
@@ -900,8 +925,13 @@ impl Watch {
         eprintln!("pruned to the network specialist circuit in {:.1} s", t.elapsed().as_secs_f32());
         let labels = labels_per_second(&events, detect::duration(&events));
         let scene = layout(fly, &circuit);
+        let paths = Paths::new(&circuit, &syn);
+        let path = std::env::var("FLYSOC_WATCH_PATH").is_ok_and(|v| v == "1").then(Vec::new);
         Ok(Self {
             circuit: Some((circuit, syn)),
+            paths,
+            path,
+            glow: None,
             scene,
             train: train.to_string(),
             events: Box::leak(events.into_boxed_slice()),
@@ -942,6 +972,31 @@ impl Watch {
                 _ => format!("lead (strong specialist + 1) about {e} (case {case}), {:.0}% of flies agree", c * 100.0),
             }),
         )
+    }
+
+    /// Per scene point: how much of its fly's alarm drive went through it (square root of its share
+    /// of its layer's maximum), for every alarmed fly; empty if none is alarmed.
+    fn lit(&self, path: &[[Vec<f64>; 4]], n: u32) -> Vec<f32> {
+        if self.alarm == 0 {
+            return Vec::new();
+        }
+        let mut point = vec![u32::MAX; path.len() * n as usize]; // simulated neuron -> scene point
+        for (p, &k) in self.scene.index.iter().enumerate().filter(|(_, k)| *k & crate::view::GHOST == 0) {
+            point[k as usize] = p as u32;
+        }
+        let mut glow = vec![0f32; self.scene.index.len()];
+        for (f, layers) in path.iter().enumerate().filter(|(f, _)| self.alarm >> (f / replicas()) & 1 == 1) {
+            for layer in layers {
+                let max = layer.iter().copied().fold(0.0, f64::max);
+                for (i, x) in layer.iter().enumerate().filter(|(_, x)| max > 0.0 && **x > 0.0) {
+                    let p = point[f * n as usize + i];
+                    if p != u32::MAX {
+                        glow[p as usize] = glow[p as usize].max((x / max).sqrt() as f32);
+                    }
+                }
+            }
+        }
+        glow
     }
 
     fn restart(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
@@ -1024,6 +1079,7 @@ impl Driver for Watch {
         }
         eprintln!("colours: receptors green, antennal lobe purple, Kenyon cells orange, lateral horn teal,");
         eprintln!("         output neurons pink. A fly turns red while it raises an alarm.");
+        eprintln!("keys: P lights the alarmed flies' paths (Phase 6), R restarts, +/- speed, Space pauses");
     }
 
     fn sim(&self) -> &Sim {
@@ -1041,6 +1097,18 @@ impl Driver for Watch {
             let fired = c.sim.take_fired(device, queue);
             let suspects = self.player.as_mut().unwrap().suspects();
             let windows = detect::windows(&c.circuit, &fired, labels, suspects).into_iter().map(|w| vec![w]).collect();
+            if let Some(path) = &mut self.path {
+                let (k, n) = (c.encs.len(), c.circuit.n);
+                if path.len() != k {
+                    *path = vec![std::array::from_fn(|_| vec![0.0; n as usize]); k];
+                }
+                for (f, acc) in path.iter_mut().enumerate() {
+                    let (now, _, _) = self.paths.second(&c.mb, &fired, f, n);
+                    for (a, x) in acc.iter_mut().zip(now) {
+                        a.iter_mut().zip(x).for_each(|(a, x)| *a += (x - *a) / EVIDENCE_S);
+                    }
+                }
+            }
             let windows: Vec<detect::Window> = pool(windows).into_iter().map(|mut w| w.remove(0)).collect();
             let mbon: Vec<u32> = windows.iter().map(|w| w.spikes[detect::DETECT_ON]).collect();
             let fan: Vec<bool> = windows.iter().map(fan_out).collect();
@@ -1049,6 +1117,9 @@ impl Driver for Watch {
             let incident = self.coord.alert(s, &now, &suspects);
             self.alarm = now.iter().enumerate().fold(0, |m, (f, &x)| m | (x as u32) << f);
             (self.now, self.incident) = (s, incident);
+            if let Some(path) = &self.path {
+                self.glow = Some(self.lit(path, c.circuit.n));
+            }
             let line = self.describe();
             if line != self.logged {
                 eprintln!("[{s:>4} / {} s]  {line}", self.labels.len());
@@ -1075,9 +1146,19 @@ impl Driver for Watch {
     }
 
     fn key(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, key: &str) {
-        if key == "r" {
-            self.restart(device, queue);
+        match key {
+            "r" => self.restart(device, queue),
+            "p" => {
+                self.path = if self.path.is_some() { None } else { Some(Vec::new()) };
+                self.glow = Some(Vec::new()); // cleared until the next second is traced
+                eprintln!("alarm paths {}", if self.path.is_some() { "on: alarmed flies light their path (Phase 6)" } else { "off" });
+            }
+            _ => {}
         }
+    }
+
+    fn glow(&mut self) -> Option<Vec<f32>> {
+        self.glow.take()
     }
 }
 

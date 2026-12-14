@@ -120,7 +120,7 @@ data set, are in [Real data](#real-data-lanl).
   Kenyon cells, ALPNs and receptor glomeruli to the event components that carried it, and draws it
   ([Phase 6](#phase-6-the-path-of-an-alarm)). Every fly that smells names alarms mostly through
   them (58-85% of the drive; LANL's endpoint fly 82% through host and process names), and a right
-  alarm takes the same path as a wrong one (O35). Not done: the path inside the live `watch` window.
+  alarm takes the same path as a wrong one (O35). In `watch`, P lights the path of every red fly live.
 - Phase 7, done for reproducibility: `tools/setup.sh` downloads the connectome at pinned commits and
   checks every input and output by sha256 (`tools/data.sha256`); the conversion, both generators,
   17 of 21 LANL slices (`tools/lanl_slices.sh`; the other 4 differ in one token that no fly
@@ -241,7 +241,7 @@ inside it. Circuit neurons are coloured by layer: receptors green, antennal lobe
 cells orange, lateral horn teal, output neurons pink. They flash when they spike, and a fly turns
 red while it raises an alarm. The window title and the terminal (one line whenever something changes, since some
 compositors, Hyprland included, show no titles) show the telemetry second, what is really
-happening, which flies are red, and any cluster incident. Keys: R restarts the playback, +/- change
+happening, which flies are red, and any cluster incident. Keys: P lights the alarmed flies' paths (below), R restarts the playback, +/- change
 speed (default 1 s of telemetry per frame), Space pauses, Esc quits. It loops at the end until you
 close it.
 
@@ -257,6 +257,7 @@ of giving each all events, each measured against its own 30-minute background (O
 `FLYSOC_HISTORY_ONLY=<roles>` sets which roles smell only history counts (default `identity`;
 empty for none; Phase 9).
 `FLYSOC_VERIFY=1` checks each new alert's suspect by a counterfactual replay ([Phase 11](#phase-11-explaining-alerts)).
+`FLYSOC_WATCH_PATH=1` starts `watch` and `snapshot` with paths lit (the P key).
 `FLYSOC_PATH_IMAGES=<dir>` makes `flysoc path` draw each alarm's path as a PPM image ([Phase 6](#phase-6-the-path-of-an-alarm)).
 `FLYSOC_ROSTER=identity,...` lets only the listed flies fire; a roster of one raises leads alone (O21). Use `identity` on LANL.
 `FLYSOC_MARKS=<n>` lets a simulated analyst mark the first n new queue entries, one per machine, as
@@ -1777,6 +1778,12 @@ What it shows:
   inside the network instead of inferred from the outside.
 - **A right alarm and a wrong one take the same path.** For every fly the shares for attack and
   other episodes agree within 7 points. What carried an alarm does not say whether to trust it.
+- **Live.** In `watch`, the P key (or `FLYSOC_WATCH_PATH=1`) runs the same trace every second on
+  every fly, averaged like the evidence (20 s), and lights the path of each red fly in its layer
+  colours, dimming everything else. Holdout second 1025, mid-exfiltration, the DNS fly (bottom
+  middle) and the single fly (right) red:
+
+  ![Paths lit in watch](docs/watch_path.png)
 - **Counts are a sparse code, names a dense one.** Half of an identity-fly alarm runs through about
   2% of the Kenyon cells; a name-smelling fly spreads it over 9-21%.
 
