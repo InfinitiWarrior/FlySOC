@@ -12,7 +12,7 @@ const USAGE: &str = "usage: flysoc [view | bench | detect [--train <labelled.jso
               | watch <labelled.jsonl> <events.jsonl>
               | snapshot <labelled.jsonl> <events.jsonl> <second> <out.ppm>
               | relations < events.jsonl | fair <auth.txt> <redteam.txt>
-              | path <labelled.jsonl> <events.jsonl>
+              | path <labelled.jsonl> <events.jsonl> | live <normal.jsonl> < events.jsonl
               | optc <redteam.csv> <addresses.json> < flows.tsv]
 fly brain is read from $FLYSOC_FLY, default data/fly.bin";
 
@@ -54,6 +54,7 @@ fn main() {
         ["cluster", train, events] => cluster::run(&fly, syn, train, events),
         ["cover", train, events] => cluster::cover(&fly, syn, train, events),
         ["path", train, events] => cluster::path(&fly, syn, train, events),
+        ["live", train] => cluster::live(&fly, syn, train),
         _ => Err(USAGE.into()),
     };
     if let Err(e) = r {

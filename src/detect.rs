@@ -127,6 +127,11 @@ impl MushroomBody {
 
     /// One window of the three-factor rule on the synapses in `range`. `fired` is spikes per
     /// neuron in the window.
+    /// Phase 12: an analyst's false-alarm mark on fly `f`: second `fired`'s Kenyon cells are safe.
+    pub fn mark_safe(&mut self, fired: &[u32], f: usize, n: u32) {
+        self.learn(fired, true, self.of_fly(f, n));
+    }
+
     fn learn(&mut self, fired: &[u32], safe: bool, range: std::ops::Range<usize>) {
         let p = &mut self.plastic;
         let (drift, cap) = match self.dreaming {
@@ -548,7 +553,7 @@ pub fn is_safe(labels: &[String]) -> bool {
 /// Plays telemetry into one or more flies sharing a simulation: fly f is neurons f*n .. (f+1)*n
 /// and smells what its encoder accepts. Used by `play` and, a bin at a time, by the viewer.
 pub struct Player<'a> {
-    events: &'a [Event],
+    events: std::borrow::Cow<'a, [Event]>, // borrowed from a file, or owned and pushed live (`push`)
     encs: &'a [Encoder],
     n: u32,
     next: usize,
@@ -572,7 +577,7 @@ impl<'a> Player<'a> {
         sim.reset(device, queue);
         sim.take_fired(device, queue);
         Self {
-            events,
+            events: events.into(),
             encs,
             n,
             next: 0,
@@ -589,6 +594,16 @@ impl<'a> Player<'a> {
 
     pub fn second(&self) -> usize {
         self.bin / WINDOW_MS as usize
+    }
+
+    /// Phase 12: adds events that arrived live. Events already played are dropped; the rest stay
+    /// in time order. An event older than the bin being played is played at once.
+    pub fn push(&mut self, new: Vec<Event>) {
+        let events = self.events.to_mut();
+        events.drain(..self.next);
+        self.next = 0;
+        events.extend(new);
+        events.sort_by(|a, b| a.ts.total_cmp(&b.ts)); // stable: same order as `read_events`
     }
 
     /// Plays one 1 ms bin of fly time. Bins are batched and sent to the GPU at the end of each

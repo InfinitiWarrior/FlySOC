@@ -581,6 +581,26 @@ labelled pair.
 **Lesson**: a shared account links machines but does not implicate them. Account overlap can help an
 analyst look around a confirmed machine, but it is not an alert.
 
+### O36. A week on a live network (P12, open)
+**Goal**: Phase 12's "done when": FlySOC runs for a week on a live network with alarms and analyst
+marks logged. **Built**: `flysoc live` (`cluster.rs` `live`; `Player::push` takes events as they
+arrive), `tools/live.py` (Zeek, Windows/Sysmon, local Linux), live marks (`FLYSOC_LIVE_MARKS`,
+`MushroomBody::mark_safe`, weights kept in `<marks>.fly`). **Checked**: the holdout through stdin
+gives `cluster`'s 447 alerts byte for byte; at real speed over 700 s, 48 alerts the same, and a mark
+taken within a second (README "Phase 12"). **Waiting on**: a network to run it on, and a recording
+of its normal traffic to train on.
+**Found while building the Linux source** (`tools/live.py linux`, all fixed):
+- Kernel worker threads came out as processes with ever-new names (`kworker/18:2-events`): children
+  of `kthreadd` (ppid 2) are now skipped.
+- A process born between two listings of `/proc` in one poll was marked seen but never reported:
+  `/proc` is now listed once per poll.
+- A process that `exec`s keeps its pid (a shell running its last command does this), so tracking
+  pids alone missed it, e.g. a 2 s `python3` in a test: processes are tracked as (pid, name).
+- Polling every 0.5 s misses processes and TCP sessions shorter than that (a `curl` in the test):
+  not fixable without root (auditd, eBPF). Marked `ponytail:` in the code and stated in the README.
+**Lesson**: the first equivalence test (240 s) had no alerts in it and passed trivially: a test
+of "same output" must include output.
+
 ## Solved: measurement and alerts (since Phase 8)
 
 ### O29. The neurons the MBONs feed latch or time out; they do not integrate (P9, open)
