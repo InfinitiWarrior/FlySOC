@@ -127,6 +127,11 @@ data set, are in [Real data](#real-data-lanl).
   smells) and cold training all rebuild byte for byte; CI runs the tests, the data check, Lean with
   an axiom audit and the README's proof copy (D5). From a fresh clone to the first alerts takes
   about 3 minutes ([Quickstart](#quickstart)). Not done: binaries for download.
+- Phase 12, built, not yet run for a week: `flysoc live` plays events from stdin as they arrive and
+  learns from analyst marks typed into a file; `tools/live.py` turns Zeek, Sysmon/Windows and this
+  Linux machine's logs into events ([Phase 12](#phase-12-live-mode)). Fed the holdout through stdin,
+  it prints the same 447 alerts as `cluster`, byte for byte; at real speed it keeps up and takes a
+  mark within a second. The week on a live network is O36, open.
 
 ### Roadmap: phases added after Phase 7
 
@@ -187,6 +192,7 @@ cargo run --release -- cluster data/telemetry/cluster_train.jsonl data/telemetry
 cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
 cargo run --release -- path data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > paths.jsonl  # Phase 6
+python3 -I tools/live.py linux | ./target/release/flysoc live normal.jsonl  # Phase 12, below
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
 uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
@@ -257,6 +263,7 @@ of giving each all events, each measured against its own 30-minute background (O
 `FLYSOC_HISTORY_ONLY=<roles>` sets which roles smell only history counts (default `identity`;
 empty for none; Phase 9).
 `FLYSOC_VERIFY=1` checks each new alert's suspect by a counterfactual replay ([Phase 11](#phase-11-explaining-alerts)).
+`FLYSOC_LIVE_MARKS=<file>` lets an analyst mark `flysoc live`'s alerts ([Phase 12](#phase-12-live-mode)).
 `FLYSOC_WATCH_PATH=1` starts `watch` and `snapshot` with paths lit (the P key).
 `FLYSOC_PATH_IMAGES=<dir>` makes `flysoc path` draw each alarm's path as a PPM image ([Phase 6](#phase-6-the-path-of-an-alarm)).
 `FLYSOC_ROSTER=identity,...` lets only the listed flies fire; a roster of one raises leads alone (O21). Use `identity` on LANL.
@@ -1788,6 +1795,45 @@ What it shows:
   2% of the Kenyon cells; a name-smelling fly spreads it over 9-21%.
 
 
+## Phase 12: live mode
+
+`flysoc live <normal.jsonl>` trains on a recording of the network's own normal traffic (cached, as
+always), then reads events from stdin as they happen and prints alerts in `cluster`'s format. Events
+carry `ts` in seconds since the feed began. A second is played once the feed is 3 s past it
+(`LIVE_LAG_S`), so events that arrive a little late still land in their own second; later ones are
+played at once. The feed's clock is its latest event or the wall time since its first, whichever is
+ahead, so a quiet network still moves on.
+
+```sh
+python3 -I tools/live.py zeek /opt/zeek/logs/current --follow > data/live/normal.jsonl   # record days of normal traffic
+python3 -I tools/live.py zeek /opt/zeek/logs/current --follow \
+  | FLYSOC_CALIB=data/live/normal_day2.jsonl FLYSOC_LIVE_MARKS=data/live/marks.txt \
+    ./target/release/flysoc live data/live/normal.jsonl >> data/live/alerts.jsonl
+echo "8213 fp" >> data/live/marks.txt    # the analyst: the alert at 8213 s was a false alarm
+```
+
+Sources (`tools/live.py`): Zeek `conn.log` and `dns.log` (JSON or TSV, rotation followed); Windows
+events as JSON lines from any exporter (Sysmon 1 processes, 3 connections, 22 DNS; Security 4624 and
+4625 logons, machine accounts skipped); or this Linux machine (new processes and TCP sessions by
+polling `/proc` and `ss` every 0.5 s, sshd logons from the journal). The Linux source misses anything
+that lives under 0.5 s; on a network, Zeek and Sysmon are the real sources.
+
+Analyst marks (Phase 10, live): append `<ts_start> fp` or `<ts_start> real` to the marks file. A
+false alarm teaches the flies that fired in that second (their Kenyon cells are safe, the training
+rule); "real" is logged and teaches nothing (O30). `live` keeps the spikes of the last 1,000 alerted
+seconds for this, echoes each mark to stdout, and keeps the learned weights in `<marks>.fly`, which
+a restart loads.
+
+Checked (`data/runs/p12/`):
+- **Same alerts as `cluster`.** The holdout piped through stdin gives `cluster`'s 447 alerts byte for
+  byte, so the streaming code adds nothing and drops nothing.
+- **Real speed.** The holdout's first 700 s replayed at real speed (`tools/pace.py`, events at their own
+  times) gives `cluster`'s 48 alerts; a scripted analyst marked the first (652 s, the identity fly)
+  as a false alarm, `live` took the mark within a second, and every later alert is the same apart
+  from the identity fly's strength, 0.1x its threshold lower (2.1x to 2.0x at 656 s). A restart
+  loaded the learned weights.
+- **Not checked yet**: a week on a live network (Phase 12's "done when"). That needs the network.
+
 ## Phase 10 design: a fly that sleeps
 
 Initial inspiration: Google Research's SLEEP framework for LLMs (Behrouz, Hashemi, Javanmard and
@@ -1914,6 +1960,8 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/cases.py` | Scores the cases the coordinator groups alerts into (O14) |
 | `tools/lanl.py`, `tools/lanl_score.py` | LANL slices → FlySOC telemetry; per-fly alarms scored by the entity they name |
 | `tools/lanl_relations.py` | Python reference for `flysoc relations`, with its self-checks (O25) |
+| `tools/live.py` | Phase 12: Zeek, Sysmon/Windows and local Linux logs to FlySOC events; `check` tests the parsers |
+| `tools/pace.py` | Phase 12 test: replays an event file at real speed into `flysoc live` |
 | `tools/paths.py` | Phase 6: summarises `flysoc path` per fly, attack and other episodes |
 | `tools/baselines.py` | Phase 8: plain counts and an isolation forest, scored like the flies |
 | `proofs/FlySOC.lean` | Phase 5: Lean 4 proofs about the encoding, learning and coordinator |

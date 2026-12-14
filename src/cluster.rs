@@ -469,8 +469,7 @@ pub fn run(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), St
                 true => (0..FLIES.len()).filter(|&f| now[f]).map(|f| check(f, s)).collect(),
                 false => vec![],
             };
-            let (why, attack, verified) = (serde_json::to_string(&why).unwrap(), serde_json::to_string(&attack).unwrap(), serde_json::to_string(&verified).unwrap());
-            println!(r#"{{"ts_start":{s},"ts_end":{},"kind":"{kind}","case":{case},"entity":"{entity}","confidence":{confidence:.2},"flies":{who:?},"named":{named:?},"why":{why},"attack":{attack},"verified":{verified},"truth":{truth:?}}}"#, s + 1);
+            println!("{}", alert_json(s, (kind, confidence, &entity, case), &who, &named, (&why, &attack), &verified, &truth));
         }
     }
     if let Ok(path) = std::env::var("FLYSOC_FLY_LOG") {
@@ -760,6 +759,144 @@ fn fan_out(w: &detect::Window) -> bool {
 /// Phase 11: why an alert fired, one sentence per fly firing in second `s` (its strength against
 /// its threshold, and the count behind its suspects), and the ATT&CK techniques those counts are
 /// consistent with, without repeats.
+/// One alert as the JSON line `run` and `live` print.
+fn alert_json(s: usize, (kind, confidence, entity, case): (&str, f32, &str, usize), who: &[&str], named: &[String], (why, attack): (&[String], &[&str]), verified: &[String], truth: &[&String]) -> String {
+    let (why, attack, verified) = (serde_json::to_string(why).unwrap(), serde_json::to_string(attack).unwrap(), serde_json::to_string(verified).unwrap());
+    format!(r#"{{"ts_start":{s},"ts_end":{},"kind":"{kind}","case":{case},"entity":"{entity}","confidence":{confidence:.2},"flies":{who:?},"named":{named:?},"why":{why},"attack":{attack},"verified":{verified},"truth":{truth:?}}}"#, s + 1)
+}
+
+/// Phase 12: plays JSON events from stdin as they arrive and prints alerts as `run` does. `ts` is
+/// seconds since the feed started (`tools/live.py` writes it so). A second is played once the feed
+/// is `LIVE_LAG_S` past it, so events that arrive a little late still count; at the end of the
+/// input everything left is played. Labels, if any, are only echoed as `truth`.
+///
+/// Analyst marks (`FLYSOC_LIVE_MARKS=<file>`): append `<ts_start> fp` or `<ts_start> real` for an
+/// alert. A false alarm teaches the flies that fired in that second that its Kenyon cells are safe
+/// (as `FLYSOC_MARKS`; "real" teaches nothing, O30). Each mark is echoed to stdout, and the learned
+/// weights are kept in `<file>.fly`, so a restart keeps them; marks already in the file then are
+/// taken as learned.
+pub fn live(fly: &Fly, syn: Synapses, train: &str) -> Result<(), String> {
+    const LIVE_LAG_S: f64 = 3.0;
+    const KEEP_ALERTS: usize = 1000; // alerted seconds whose spikes are kept for marks
+    let (circuit, syn) = detect::circuit(fly, &syn);
+    let (_, device, queue) = crate::sim::device(&crate::sim::instance(None), None);
+    let c = build(&device, &queue, circuit, syn, train, false)?;
+    let marks_path = std::env::var("FLYSOC_LIVE_MARKS").ok();
+    let mut mb = c.mb.clone();
+    let mut marks = match &marks_path {
+        Some(path) => {
+            assert!(replicas() == 1 && !sharded(), "analyst marks need one fly per role");
+            if let Some((w, _)) = load_cache(&format!("{path}.fly"), mb.plastic.w.len(), FLIES.len()) {
+                mb.plastic.w = w;
+                c.sim.set_plastic(&queue, &mb.plastic.w);
+                eprintln!("live: loaded the weights learned from earlier marks ({path}.fly)");
+            }
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).read(true).open(path).map_err(|e| format!("{path}: {e}"))?;
+            std::io::Seek::seek(&mut f, std::io::SeekFrom::End(0)).map_err(|e| format!("{path}: {e}"))?;
+            eprintln!("live: analyst marks from {path} (`<ts_start> fp` or `<ts_start> real`)");
+            Some((path.clone(), std::io::BufReader::new(f), String::new()))
+        }
+        None => None,
+    };
+    let mut alerted = std::collections::VecDeque::<(usize, Vec<bool>, Vec<u32>)>::new(); // (second, flies firing, spikes)
+    for (f, (name, _)) in FLIES.iter().enumerate() {
+        eprintln!("{name:>10}: fires above {:.1} MBON spikes/s ({EVIDENCE_S} s average)", c.thresholds[f]);
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<detect::Event>();
+    std::thread::spawn(move || {
+        for (i, line) in std::io::stdin().lines().enumerate() {
+            let Ok(line) = line else { break };
+            match serde_json::from_str(&line) {
+                Ok(e) => if tx.send(e).is_err() { break },
+                Err(_) if line.trim().is_empty() => {}
+                Err(err) => eprintln!("stdin line {}: {err}; skipped", i + 1),
+            }
+        }
+    });
+    eprintln!("live: reading events from stdin");
+    let mut player = Player::new(&device, &queue, &c.sim, c.circuit.n, &c.encs, &[]);
+    let mut coord = Coordinator::new(&c.thresholds);
+    let mut labels = std::collections::BTreeMap::<usize, Vec<String>>::new(); // per second, for `truth`
+    let (mut latest, mut started, mut closed) = (0.0f64, None::<(std::time::Instant, f64)>, false);
+    while !closed {
+        let mut new = Vec::new();
+        match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+            Ok(e) => new.push(e),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => closed = true,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        new.extend(rx.try_iter());
+        new.sort_by(|a, b| a.ts.total_cmp(&b.ts));
+        for e in &new {
+            latest = latest.max(e.ts);
+            started.get_or_insert((std::time::Instant::now(), e.ts));
+            let l = labels.entry((e.ts.max(0.0) as usize).max(player.second())).or_default();
+            if !l.contains(&e.label) {
+                l.push(e.label.clone());
+            }
+        }
+        player.push(new);
+        // the feed's clock: its latest event, or wall time since its first, whichever is ahead
+        let clock = started.map_or(0.0, |(t, ts)| ts + t.elapsed().as_secs_f64()).max(latest);
+        let until = if closed { latest.floor() + 1.0 } else { clock - LIVE_LAG_S };
+        while player.second() as f64 + 1.0 <= until {
+            let fired_labels = loop {
+                if let Some(l) = player.step(&device, &queue, &c.sim) {
+                    break l;
+                }
+            };
+            let s = player.second() - 1;
+            let fired = c.sim.take_fired(&device, &queue);
+            let windows = detect::windows(&c.circuit, &fired, fired_labels, player.suspects()).into_iter().map(|w| vec![w]).collect();
+            let windows = pool(windows);
+            let mbon: Vec<u32> = windows.iter().map(|w| w[0].spikes[detect::DETECT_ON]).collect();
+            let fan: Vec<bool> = windows.iter().map(|w| fan_out(&w[0])).collect();
+            let suspects: Vec<Vec<String>> = windows.iter().map(|w| w[0].suspects.clone()).collect();
+            let now = coord.second(s, &mbon, &suspects, &fan);
+            let truth = labels.remove(&s).unwrap_or_default();
+            if let Some((kind, confidence, entity, case)) = coord.alert(s, &now, &suspects) {
+                let truth: Vec<&String> = truth.iter().filter(|l| *l != "benign").collect();
+                let who: Vec<&str> = (0..SPECIALISTS).filter(|&f| now[f]).map(|f| FLIES[f].0).collect();
+                let (why, attack) = explain(&now, &coord, &windows, 0);
+                println!("{}", alert_json(s, (kind, confidence, &entity, case), &who, &named(&now, &suspects, &entity), (&why, &attack), &[], &truth));
+                if marks.is_some() {
+                    alerted.push_back((s, now.clone(), fired));
+                    if alerted.len() > KEEP_ALERTS {
+                        alerted.pop_front();
+                    }
+                }
+            }
+        }
+        if let Some((path, file, line)) = &mut marks {
+            // a line is taken once it is complete (ends in a newline)
+            while std::io::BufRead::read_line(file, line).map_err(|e| format!("{path}: {e}"))? > 0 && line.ends_with('\n') {
+                let mark = std::mem::take(line);
+                let (at, verdict) = mark.trim().split_once(' ').unwrap_or((mark.trim(), ""));
+                let Some((s, now, fired)) = at.parse::<usize>().ok().and_then(|at| alerted.iter().find(|(s, ..)| *s == at)) else {
+                    eprintln!("live: mark {:?}: no alert kept at that second; ignored", mark.trim());
+                    continue;
+                };
+                let flies: Vec<&str> = (0..FLIES.len()).filter(|&f| now[f]).map(|f| FLIES[f].0).collect();
+                let teach = match verdict {
+                    "fp" => true,
+                    "real" => false,
+                    _ => {
+                        eprintln!("live: mark {:?}: verdict must be fp or real; ignored", mark.trim());
+                        continue;
+                    }
+                };
+                if teach {
+                    (0..FLIES.len()).filter(|&f| now[f]).for_each(|f| mb.mark_safe(fired, f, c.circuit.n));
+                    c.sim.set_plastic(&queue, &mb.plastic.w);
+                    save_cache(&format!("{path}.fly"), &mb.plastic.w, &c.thresholds).map_err(|e| format!("{path}.fly: {e}"))?;
+                }
+                println!(r#"{{"mark":{s},"verdict":"{verdict}","flies":{flies:?},"taught":{teach}}}"#);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn explain(now: &[bool], coord: &Coordinator, windows: &[Vec<detect::Window>], s: usize) -> (Vec<String>, Vec<&'static str>) {
     let (mut why, mut attack) = (Vec::new(), Vec::new());
     for f in (0..FLIES.len()).filter(|&f| now[f]) {
