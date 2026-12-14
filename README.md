@@ -114,9 +114,13 @@ data set, are in [Real data](#real-data-lanl).
   alarm on LANL had no fan-out behind it; a fly now votes only with fan-out (O18): rule D's queue
   on the synthetic final set rose from 75% to 84% precision, detection unchanged. The sentences are
   FlySOC's bookkeeping, not the fly's words; counterfactual replays ask the fly whether they name
-  the cause (identity fly: 25 of 27 confirmed on synthetic final, measured before O20). The neural path (which neurons
-  carried an alarm) is left for Phase 6's view.
-- Phase 6, not started beyond the viewer: the full 3D view.
+  the cause (identity fly: 25 of 27 confirmed on synthetic final, measured before O20). The neural
+  path (which neurons carried an alarm) is Phase 6's.
+- Phase 6, done for the alarm path: `flysoc path` hands each alarm's MBON drive back through
+  Kenyon cells, ALPNs and receptor glomeruli to the event components that carried it, and draws it
+  ([Phase 6](#phase-6-the-path-of-an-alarm)). Every fly that smells names alarms mostly through
+  them (58-85% of the drive; LANL's endpoint fly 82% through host and process names), and a right
+  alarm takes the same path as a wrong one (O35). Not done: the path inside the live `watch` window.
 - Phase 7, done for reproducibility: `tools/setup.sh` downloads the connectome at pinned commits and
   checks every input and output by sha256 (`tools/data.sha256`); the conversion, both generators,
   17 of 21 LANL slices (`tools/lanl_slices.sh`; the other 4 differ in one token that no fly
@@ -182,11 +186,12 @@ cargo run --release -- detect --train data/telemetry/train.jsonl data/telemetry/
 cargo run --release -- cluster data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl
 cargo run --release -- watch data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl
 cargo run --release -- cover data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > cover.tsv
+cargo run --release -- path data/telemetry/cluster_train.jsonl data/telemetry/cluster_holdout.jsonl > paths.jsonl  # Phase 6
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
 uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
 zcat data/optc/flows/*.tsv.gz | cargo run --release -- optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json  # fair protocol on OpTC (O34)
-cargo test --release            # 41 tests, below
+cargo test --release            # 42 tests, below
 ```
 
 `cargo test` checks the encoding (stable odours, history counts, the overlapping count code pinned
@@ -199,7 +204,7 @@ and quiet shards, bursts standing out), explanations (every count's sentence and
 claim without fan-out, reasons carried through, the four verdicts of a counterfactual replay and
 which events involve a suspect), the fan-out vote, the logon-relationship detector (quiet known
 logons, two signals, the lasting watchlist, warm-up, each source's own peak; AP and AUC by hand; OpTC's clock and flow deduplication), analyst marks (no marks
-equals plain play, a mark teaches only the marked fly), and two GPU tests (skipped without `data/fly.bin`). An ignored probe, `memory`, measures how
+equals plain play, a mark teaches only the marked fly), the alarm path's credit (proportional and conserved), and two GPU tests (skipped without `data/fly.bin`). An ignored probe, `memory`, measures how
 long the neurons downstream of the MBONs keep firing (O29).
 The sleep and readout tests were checked against planted bugs (overwriting instead of restoring,
 min for max, wrong scaling, counting attack seconds or spikes, no reset, dividing by a constant):
@@ -252,6 +257,7 @@ of giving each all events, each measured against its own 30-minute background (O
 `FLYSOC_HISTORY_ONLY=<roles>` sets which roles smell only history counts (default `identity`;
 empty for none; Phase 9).
 `FLYSOC_VERIFY=1` checks each new alert's suspect by a counterfactual replay ([Phase 11](#phase-11-explaining-alerts)).
+`FLYSOC_PATH_IMAGES=<dir>` makes `flysoc path` draw each alarm's path as a PPM image ([Phase 6](#phase-6-the-path-of-an-alarm)).
 `FLYSOC_ROSTER=identity,...` lets only the listed flies fire; a roster of one raises leads alone (O21). Use `identity` on LANL.
 `FLYSOC_MARKS=<n>` lets a simulated analyst mark the first n new queue entries, one per machine, as
 they are raised; a false alarm teaches the flies that fired that its Kenyon cells were safe
@@ -1722,8 +1728,58 @@ queue does not help (eval, rule D: 4 entries demoted, all 4 about an intrusion; 
 is usually still pointing at the right host. Verification therefore informs the analyst; it does
 not gate alerts (ISSUES M12).
 
-What is not explained yet: which readout neurons, Kenyon cells and glomeruli carried the alarm.
-That trace needs per-neuron spikes at alert time and belongs with Phase 6's view.
+### Phase 6: the path of an alarm
+
+The sentences above come from FlySOC's bookkeeping. `flysoc path <train> <events>` asks the network
+instead: at the start of each fly's alarm episode it hands the fly's MBON drive back, layer by
+layer, to whatever carried it. With $x_i$ a neuron's spikes in a second and $c_{ij}$ the synapses
+from $i$ to $j$:
+
+$$\text{KC } k: \; d_k = \sum_{m} w_{km} x_k, \qquad
+\text{ALPN } p: \; a_p = \sum_k d_k \frac{c_{pk} x_p}{\sum_{p'} c_{p'k} x_{p'}}, \qquad
+\text{receptor } o: \; r_o = \sum_p a_p \frac{c_{op} x_o}{\sum_{o'} c_{o'p} x_{o'}}$$
+
+(`MushroomBody::kc_drive`, `detect::credit`), summed per glomerulus, then shared equally among the
+event components that landed on each glomerulus that second (`Encoder::glomeruli`). The alarm is a
+20 s average, so the last 60 s are traced and weighted as the average weights them. This is
+proportional attribution along active excitatory synapses: it conserves the drive (test
+`credit_flows_back_in_proportion_and_is_conserved`) but ignores inhibition and timing, so it says
+where the drive went, not what would happen without it (that is `FLYSOC_VERIFY`'s question). On every
+run below, 100% of the drive reached the receptors: every Kenyon cell that drove an MBON had an
+active ALPN input. `FLYSOC_PATH_IMAGES=<dir>` also draws each episode (`view::path_image`):
+
+![Two alarm paths](docs/paths.png)
+
+Receptors green, ALPNs purple, Kenyon cells orange, MBONs pink; brighter and larger means more of
+the drive. Left, the count-only identity fly during a password spray: a few glomeruli and 91 of the
+5,177 Kenyon cells carry half the drive. Right, the network fly during a scan: most of the antennal
+lobe, and 370 Kenyon cells. Over every episode (`tools/paths.py`, `data/runs/p6/`; "attack" means
+an intrusion event within the last 60 s, not that the fly named the attacker):
+
+| fly | episodes, attack / other | drive through history counts | the largest component kinds | Kenyon cells for half the drive |
+|---|---|---|---|---|
+| **synthetic final** | | | | |
+| identity | 11 / 7 | 100% / 100% | failed users (15 min) 60%, (1 min) 40% | 98 |
+| network | 15 / 7 | 36% / 32% | `src` 40%, `dport` 24%, port counts 36% | 447 |
+| endpoint | 9 / 8 | 23% / 23% | `host` 39%, process count 23%, `parent` 20%, `process` 18% | 457 |
+| dns | 12 / 1 | 42% / 39% | label length 23%, names per domain 42%, `host` 22% | 494 |
+| single fly | 18 / 3 | 36% / 29% | `src` 17%, `host` 15%, names per domain 11%, `dport` 11% | 888 |
+| **LANL final** | | | | |
+| identity | 16 / 10 | 100% / 100% | failed users (15 min) 69%, (1 min) 31% | 79 |
+| endpoint | 17 / 25 | 16% / 15% | `host` 48%, `process` 34%, process count 16% | 737 |
+| single fly | 1 / 32 | 28% / 28% | `host` 30%, `process` 17%, process count 16%, `src` 11% | 1,093 |
+
+What it shows:
+- **Flies that smell names alarm mostly through names.** Only the identity fly, which smells counts
+  alone, alarms through counts. Every other fly's drive is 58-85% names: hosts, sources, ports,
+  processes. On LANL the endpoint fly's 42 alarm episodes run 82% through host and process names,
+  which are new everywhere on a network of 17,684 computers. That is O16's explanation, seen from
+  inside the network instead of inferred from the outside.
+- **A right alarm and a wrong one take the same path.** For every fly the shares for attack and
+  other episodes agree within 7 points. What carried an alarm does not say whether to trust it.
+- **Counts are a sparse code, names a dense one.** Half of an identity-fly alarm runs through about
+  2% of the Kenyon cells; a name-smelling fly spreads it over 9-21%.
+
 
 ## Phase 10 design: a fly that sleeps
 
@@ -1851,6 +1907,7 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/cases.py` | Scores the cases the coordinator groups alerts into (O14) |
 | `tools/lanl.py`, `tools/lanl_score.py` | LANL slices → FlySOC telemetry; per-fly alarms scored by the entity they name |
 | `tools/lanl_relations.py` | Python reference for `flysoc relations`, with its self-checks (O25) |
+| `tools/paths.py` | Phase 6: summarises `flysoc path` per fly, attack and other episodes |
 | `tools/baselines.py` | Phase 8: plain counts and an isolation forest, scored like the flies |
 | `proofs/FlySOC.lean` | Phase 5: Lean 4 proofs about the encoding, learning and coordinator |
 | `docs/ISSUES.md` | Every problem, its cause and fix |

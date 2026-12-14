@@ -175,6 +175,40 @@ impl MushroomBody {
 }
 
 impl MushroomBody {
+    /// Phase 6: fly `f`'s MBON drive in a window, sum of w x, split by Kenyon cell and by MBON
+    /// (local indices). Each sums to `cover`'s trained drive.
+    pub fn kc_drive(&self, fired: &[u32], f: usize, n: u32) -> (Vec<f64>, Vec<f64>) {
+        let p = &self.plastic;
+        let (mut kc, mut mbon) = (vec![0.0; n as usize], vec![0.0; n as usize]);
+        for j in self.of_fly(f, n) {
+            let d = p.w[j] as f64 * fired[p.pre[j] as usize] as f64;
+            kc[(p.pre[j] - f as u32 * n) as usize] += d;
+            mbon[(p.post[j] - f as u32 * n) as usize] += d;
+        }
+        (kc, mbon)
+    }
+}
+
+/// Phase 6: hands each neuron's credit back to the neurons that drove it this second. An edge
+/// (pre, post, synapses) carries a share of post's credit proportional to synapses x pre's spikes.
+/// Returns the credit per pre, and the credit of posts with no active input (lost: the path ends).
+/// Proportional, not causal: inhibition and timing are ignored.
+pub fn credit(post: &[f64], edges: &[(u32, u32, f32)], spikes: impl Fn(u32) -> f64) -> (Vec<f64>, f64) {
+    let mut input = vec![0.0; post.len()];
+    for &(p, q, c) in edges {
+        input[q as usize] += c as f64 * spikes(p);
+    }
+    let mut pre = vec![0.0; post.len()];
+    for &(p, q, c) in edges {
+        if input[q as usize] > 0.0 {
+            pre[p as usize] += post[q as usize] * c as f64 * spikes(p) / input[q as usize];
+        }
+    }
+    let lost = post.iter().zip(&input).filter(|(_, i)| **i == 0.0).map(|(c, _)| c).sum();
+    (pre, lost)
+}
+
+impl MushroomBody {
     /// Sleep (Phase 10): every output synapse is restored to at least w0 * exp(-f / RARE), f being
     /// how often its Kenyon cell fired in safe windows since the last sleep. It only gives weight
     /// back: what attacks and common patterns taught by day stays, while a pattern met harmlessly
@@ -443,6 +477,13 @@ impl Encoder {
     /// The receptor neurons this event fires, or None if it is not this fly's kind.
     /// `history`: the event's components from `History::observe`.
     pub fn neurons(&self, e: &Event, history: &[String]) -> Option<impl Iterator<Item = u32> + '_> {
+        let chosen = self.glomeruli(e, history)?;
+        Some(chosen.into_iter().flat_map(move |(_, g, _)| self.glomeruli[g as usize].iter().copied()))
+    }
+
+    /// Which glomerulus index each of this event's components lands on: (component, glomerulus,
+    /// whether it is a history count). None if the fly does not smell this event (Phase 6 traces).
+    pub fn glomeruli(&self, e: &Event, history: &[String]) -> Option<Vec<(String, u64, bool)>> {
         if !self.kinds.contains(&e.kind) {
             return None;
         }
@@ -460,7 +501,7 @@ impl Encoder {
         let hashed = features.into_iter().flat_map(move |feature| {
             (0..GLOMERULI_PER_FEATURE).map(move |k| {
                 let salt: &[u8] = if self.salt == 0 { &[] } else { std::slice::from_ref(&self.salt) };
-                fnv(&[feature.as_bytes(), &[k], salt].concat()) % fields
+                (feature.clone(), fnv(&[feature.as_bytes(), &[k], salt].concat()) % fields, false)
             })
         });
         // Two codes side by side: the last minute, and the long window ("_long" components).
@@ -471,10 +512,18 @@ impl Encoder {
             let n = bucket.parse::<u64>().unwrap_or(0);
             let bucket = if self.fine { fine_bucket(n) } else { log_bucket(n) };
             let offset = fields + if codes == 2 && name.ends_with("_long") { size } else { 0 };
-            (0..GLOMERULI_PER_HISTORY as u64).map(move |k| offset + (bucket + k).min(size - 1))
+            (0..GLOMERULI_PER_HISTORY as u64).map(move |k| (h.clone(), offset + (bucket + k).min(size - 1), true))
         });
-        let chosen: Vec<u64> = hashed.chain(ordinal).collect();
-        Some(chosen.into_iter().flat_map(move |g| self.glomeruli[g as usize].iter().copied()))
+        Some(hashed.chain(ordinal).collect())
+    }
+
+    /// Per neuron of one fly's circuit: the glomerulus index its receptor belongs to, if it is one.
+    pub fn glomerulus_of(&self, n: u32) -> Vec<Option<usize>> {
+        let mut g = vec![None; n as usize];
+        for (k, orns) in self.glomeruli.iter().enumerate() {
+            orns.iter().for_each(|&i| g[i as usize] = Some(k));
+        }
+        g
     }
 }
 
@@ -511,6 +560,9 @@ pub struct Player<'a> {
     labels: Vec<Vec<String>>, // per fly, this second
     history: History,
     recent: Vec<std::collections::VecDeque<(f64, usize, Vec<String>, &'static str)>>, // per fly: (ts, count, entities, what)
+    /// Some: per fly, the (component, glomerulus, history?) of every event smelled since the last
+    /// time the caller emptied it (Phase 6 traces). None: not recorded.
+    pub smelled: Option<Vec<Vec<(String, u64, bool)>>>,
 }
 
 impl<'a> Player<'a> {
@@ -531,6 +583,7 @@ impl<'a> Player<'a> {
             labels: vec![Vec::new(); encs.len()],
             history: History::default(),
             recent: vec![Default::default(); encs.len()],
+            smelled: None,
         }
     }
 
@@ -551,6 +604,9 @@ impl<'a> Player<'a> {
             let seen = self.history.observe(e);
             for (f, enc) in self.encs.iter().enumerate() {
                 let Some(neurons) = enc.neurons(e, &seen.components) else { continue };
+                if let Some(smelled) = &mut self.smelled {
+                    smelled[f].extend(enc.glomeruli(e, &seen.components).into_iter().flatten());
+                }
                 self.recent[f].push_back((e.ts, seen.count, seen.entities.clone(), seen.what));
                 if !self.labels[f].contains(&e.label) {
                     self.labels[f].push(e.label.clone());
@@ -761,6 +817,17 @@ pub fn alerts(windows: &[Window], threshold: f64) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credit_flows_back_in_proportion_and_is_conserved() {
+        // neurons 0, 1 drive 2; 3 drives nothing; 4 has credit and no active input
+        let edges = [(0, 2, 2.0), (1, 2, 1.0), (3, 4, 5.0)];
+        let spikes = |i: u32| [3.0, 3.0, 0.0, 0.0, 0.0][i as usize];
+        let (pre, lost) = credit(&[0.0, 0.0, 9.0, 0.0, 1.0], &edges, spikes);
+        assert_eq!(pre, vec![6.0, 3.0, 0.0, 0.0, 0.0], "2 synapses x 3 spikes against 1 x 3: two thirds and one third");
+        assert_eq!(lost, 1.0, "neuron 4's driver was silent: its credit ends there");
+        assert_eq!(pre.iter().sum::<f64>() + lost, 10.0, "nothing is created or lost on the way");
+    }
     use crate::sim::Names;
 
     #[test]

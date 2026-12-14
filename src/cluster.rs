@@ -497,6 +497,143 @@ pub fn run(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), St
     Ok(())
 }
 
+/// Phase 6: the neural path behind each new alarm episode of each fly. Plays `events` as `watch`
+/// does and, when a fly starts an episode (60 s after its last alarm), hands its MBON drive back
+/// through the network: to Kenyon cells by their output weights x spikes (`kc_drive`), to the
+/// ALPNs that drove them and on to the receptor glomeruli in proportion to synapses x spikes
+/// (`detect::credit`), and from each glomerulus to the event components that landed on it, shared
+/// equally. The alarm is an EVIDENCE_S average, so the last MEMORY_S seconds are traced and weighted
+/// like the average weights them. One JSON line per episode on stdout, a summary on stderr.
+///
+///     flysoc path <train.jsonl> <events.jsonl> > paths.jsonl
+pub fn path(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), String> {
+    if replicas() != 1 || sharded() {
+        return Err("path traces one fly per role (FLYSOC_REPLICAS=1, no shards)".into());
+    }
+    let events = detect::read_events(events)?;
+    let (circuit, syn) = detect::circuit(fly, &syn);
+    let member = |c: &str| {
+        let mut v = vec![false; circuit.n as usize];
+        circuit.of_class(c).into_iter().for_each(|i| v[i as usize] = true);
+        v
+    };
+    let (orn, alpn, kc) = (member("olfactory"), member("ALPN"), member("Kenyon_Cell"));
+    let edges = |from: &[bool], to: &[bool]| -> Vec<(u32, u32, f32)> {
+        let mut e = Vec::new();
+        for i in (0..circuit.n as usize).filter(|&i| from[i]) {
+            for &x in &syn.syn[syn.row_ptr[i] as usize..syn.row_ptr[i + 1] as usize] {
+                let (post, count) = (x & crate::sim::POST, x as i32 >> crate::sim::POST_BITS);
+                if to[post as usize] && count > 0 {
+                    e.push((i as u32, post, count as f32));
+                }
+            }
+        }
+        e
+    };
+    let (pn_kc, orn_pn) = (edges(&alpn, &kc), edges(&orn, &alpn));
+    let (_, device, queue) = crate::sim::device(&crate::sim::instance(None), None);
+    let c = build(&device, &queue, circuit, syn, train, false)?;
+    let n = c.circuit.n;
+    let glom = c.encs[0].glomerulus_of(n); // grouping by receptor type: the same in every encoder
+    let mut glom_name = vec![String::new(); glom.iter().flatten().max().map_or(0, |g| g + 1)];
+    for (i, g) in glom.iter().enumerate() {
+        if let Some(g) = g {
+            glom_name[*g] = c.circuit.names.cell_type.get(c.circuit.cell_type[i] as usize).cloned().unwrap_or_default();
+        }
+    }
+    let seconds = detect::duration(&events);
+    let labels = labels_per_second(&events, seconds);
+    let mut player = Player::new(&device, &queue, &c.sim, n, &c.encs, &events);
+    player.smelled = Some(vec![Vec::new(); c.encs.len()]);
+    let mut coord = Coordinator::new(&c.thresholds);
+    let mut recent: std::collections::VecDeque<(Vec<u32>, Vec<Vec<(String, u64, bool)>>)> = Default::default();
+    let mut last = vec![None::<usize>; FLIES.len()];
+    let mut summary = vec![[(0usize, 0.0f64); 2]; FLIES.len()]; // per fly, [false, attack]: episodes, sum of count share
+    let a = 1.0 / EVIDENCE_S;
+    while player.second() < seconds {
+        let Some(fly_labels) = player.step(&device, &queue, &c.sim) else { continue };
+        let s = player.second() - 1;
+        let fired = c.sim.take_fired(&device, &queue);
+        let smelled = std::mem::replace(player.smelled.as_mut().unwrap(), vec![Vec::new(); c.encs.len()]);
+        let windows = detect::windows(&c.circuit, &fired, fly_labels, player.suspects());
+        recent.push_back((fired, smelled));
+        if recent.len() > MEMORY_S {
+            recent.pop_front();
+        }
+        let mbon: Vec<u32> = windows.iter().map(|w| w.spikes[detect::DETECT_ON]).collect();
+        let fan: Vec<bool> = windows.iter().map(fan_out).collect();
+        let suspects: Vec<Vec<String>> = windows.into_iter().map(|w| w.suspects).collect();
+        let now = coord.second(s, &mbon, &suspects, &fan);
+        for f in (0..FLIES.len()).filter(|&f| now[f]) {
+            let new_episode = last[f].is_none_or(|t| s - t >= 60);
+            last[f] = Some(s);
+            if !new_episode {
+                continue;
+            }
+            // trace each remembered second, weighted as the evidence average weights it
+            let (mut drive, mut lost_kc, mut lost_pn) = (0.0, 0.0, 0.0);
+            let (mut kcs, mut gloms) = (vec![0.0; n as usize], vec![0.0; glom_name.len()]);
+            let mut layer = [vec![0.0; n as usize], vec![0.0; n as usize], vec![0.0; n as usize]]; // receptors, ALPNs, MBONs
+            let mut comps = std::collections::HashMap::<(String, bool), f64>::new();
+            for (age, (fired, smelled)) in recent.iter().rev().enumerate() {
+                let weight = a * (1.0 - a).powi(age as i32);
+                let at = |i: u32| fired[(i + f as u32 * n) as usize] as f64;
+                let (k, out) = c.mb.kc_drive(fired, f, n);
+                let (pn, l1) = detect::credit(&k, &pn_kc, at);
+                let (rec, l2) = detect::credit(&pn, &orn_pn, at);
+                drive += weight * k.iter().sum::<f64>();
+                (lost_kc, lost_pn) = (lost_kc + weight * l1, lost_pn + weight * l2);
+                k.iter().enumerate().for_each(|(i, x)| kcs[i] += weight * x);
+                for (acc, v) in layer.iter_mut().zip([&rec, &pn, &out]) {
+                    acc.iter_mut().zip(v).for_each(|(a, x)| *a += weight * x);
+                }
+                let mut g = vec![0.0; glom_name.len()];
+                rec.iter().enumerate().for_each(|(i, x)| if let Some(j) = glom[i] { g[j] += weight * x });
+                let mut on = vec![0usize; glom_name.len()];
+                smelled[f].iter().for_each(|(_, j, _)| on[*j as usize] += 1);
+                for (name, j, history) in &smelled[f] {
+                    *comps.entry((name.clone(), *history)).or_default() += g[*j as usize] / on[*j as usize] as f64;
+                }
+                gloms.iter_mut().zip(&g).for_each(|(x, y)| *x += y);
+            }
+            let total: f64 = comps.values().sum();
+            let counts: f64 = comps.iter().filter(|((_, h), _)| *h).map(|(_, v)| v).sum();
+            let share = |x: f64| if total > 0.0 { x / total } else { 0.0 };
+            let mut kinds = std::collections::BTreeMap::<&str, f64>::new(); // by kind: "src_ports=6" -> "src_ports"
+            comps.iter().for_each(|((c, _), v)| *kinds.entry(c.split('=').next().unwrap_or("")).or_default() += share(*v));
+            let kinds: std::collections::BTreeMap<&str, f64> = kinds.into_iter().map(|(k, v)| (k, (1000.0 * v).round() / 1000.0)).collect();
+            let kinds = serde_json::to_string(&kinds).unwrap();
+            let mut top: Vec<_> = comps.into_iter().collect();
+            top.sort_by(|x, y| y.1.total_cmp(&x.1));
+            let top: Vec<(String, f64)> = top.into_iter().take(6).map(|((c, _), v)| (c, (1000.0 * share(v)).round() / 1000.0)).collect();
+            let mut g: Vec<(String, f64)> = glom_name.iter().cloned().zip(gloms.iter().map(|x| (1000.0 * share(*x)).round() / 1000.0)).collect();
+            g.sort_by(|x, y| y.1.total_cmp(&x.1));
+            g.truncate(5);
+            if let Ok(dir) = std::env::var("FLYSOC_PATH_IMAGES") {
+                let out = format!("{dir}/{s}_{}.ppm", FLIES[f].0.replace(' ', "_"));
+                crate::view::path_image(&c.circuit, [&layer[0], &layer[1], &kcs, &layer[2]], &out)?;
+            }
+            kcs.sort_by(|x, y| y.total_cmp(x));
+            let half = kcs.iter().scan(0.0, |acc, x| { *acc += x; Some(*acc) }).take_while(|acc| *acc < drive / 2.0).count() + 1;
+            let attack = labels[s.saturating_sub(MEMORY_S)..=s].iter().flatten().any(|l| l.starts_with("intrusion"));
+            let truth: Vec<&String> = labels[s].iter().filter(|l| *l != "benign").collect();
+            let reached = if drive > 0.0 { 1.0 - (lost_kc + lost_pn) / drive } else { 0.0 };
+            println!(
+                r#"{{"second":{s},"fly":"{}","attack":{attack},"truth":{truth:?},"drive":{drive:.0},"kenyon_cells_for_half":{half},"reached_receptors":{reached:.3},"count_share":{:.3},"kinds":{kinds},"components":{},"glomeruli":{}}}"#,
+                FLIES[f].0, share(counts), serde_json::to_string(&top).unwrap(), serde_json::to_string(&g).unwrap()
+            );
+            let x = &mut summary[f][attack as usize];
+            (x.0, x.1) = (x.0 + 1, x.1 + share(counts));
+        }
+    }
+    eprintln!("\n{:>11}  episodes (attack / other)  share of the traced drive on history counts (attack / other)", "fly");
+    for (f, [o, t]) in summary.iter().enumerate() {
+        let mean = |x: &(usize, f64)| if x.0 > 0 { format!("{:.0}%", 100.0 * x.1 / x.0 as f64) } else { "-".into() };
+        eprintln!("{:>11}  {:>4} / {:<4}  {} / {}", FLIES[f].0, t.0, o.0, mean(t), mean(o));
+    }
+    Ok(())
+}
+
 /// FLYSOC_MARKS=<n>: a simulated analyst marks the first n new queue entries (Phase 10).
 fn marks() -> usize {
     std::env::var("FLYSOC_MARKS").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
