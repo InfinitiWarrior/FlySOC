@@ -430,3 +430,44 @@ impl Driver for Brain {
         }
     }
 }
+
+/// Phase 6: one alarm's neural path, drawn front-on as a still. Every neuron of the fly's circuit is
+/// a faint dot at its real position; neurons that carried the alarm glow in their layer's colour
+/// (receptors green, ALPNs purple, Kenyon cells orange, MBONs pink, as in `watch`), brighter and
+/// larger the more of the drive went through them (normalised per layer). Written as PPM.
+pub fn path_image(fly: &Fly, layers: [&[f64]; 4], out: &str) -> Result<(), String> {
+    const W: usize = 1600;
+    const H: usize = 1000;
+    let colours = [[0.2, 1.0, 0.45], [0.9, 0.4, 1.0], [1.0, 0.75, 0.2], [1.0, 0.4, 0.7]];
+    let n = fly.n as usize;
+    let (x, y) = (|i: usize| fly.pos[3 * i], |i: usize| fly.pos[3 * i + 1]);
+    let (x0, x1) = (0..n).map(x).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    let (y0, y1) = (0..n).map(y).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    let scale = 0.9 * (W as f32 / (x1 - x0)).min(H as f32 / (y1 - y0));
+    let px = |i: usize| (W as f32 / 2.0 + (x(i) - (x0 + x1) / 2.0) * scale, H as f32 / 2.0 - (y(i) - (y0 + y1) / 2.0) * scale);
+    let mut img = vec![[0.0f32; 3]; W * H];
+    let mut blob = |(cx, cy): (f32, f32), r: f32, c: [f32; 3], a: f32| {
+        let (lo, hi) = ((-r.ceil()) as i32, r.ceil() as i32);
+        for dy in lo..=hi {
+            for dx in lo..=hi {
+                let (u, v) = (cx as i32 + dx, cy as i32 + dy);
+                let d2 = (dx * dx + dy * dy) as f32 / (r * r).max(0.25);
+                if u >= 0 && v >= 0 && (u as usize) < W && (v as usize) < H && d2 <= 1.0 {
+                    let p = &mut img[v as usize * W + u as usize];
+                    (0..3).for_each(|k| p[k] += c[k] * a * (1.0 - d2));
+                }
+            }
+        }
+    };
+    (0..n).for_each(|i| blob(px(i), 1.0, [0.5, 0.5, 0.5], 0.12));
+    for (l, credit) in layers.iter().enumerate() {
+        let max = credit.iter().copied().fold(0.0, f64::max);
+        for i in (0..n).filter(|&i| max > 0.0 && credit[i] > 0.0) {
+            let c = (credit[i] / max).sqrt() as f32;
+            blob(px(i), 1.5 + 5.0 * c, colours[l], 0.15 + 0.85 * c);
+        }
+    }
+    let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
+    ppm.extend(img.iter().flat_map(|p| p.map(|v| (255.0 * v.min(1.0)) as u8)));
+    std::fs::write(out, ppm).map_err(|e| format!("{out}: {e}"))
+}

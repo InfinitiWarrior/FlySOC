@@ -814,6 +814,31 @@ was fixed. The eval and final sets are the same ones used for O31.
 **Lesson**: two benchmarks, two verdicts. The duel measures how far an attacker gets, the scorecard
 how soon the first alert comes; a rule can move them in opposite directions, so report both.
 
+### O35. Inside the network, the flies with names alarm through names, and a right alarm looks like a wrong one (P6, measured)
+**Question**: Phase 11's sentences say why a fly fired from FlySOC's bookkeeping, and O16 inferred from
+the outside that names drown counts on LANL. What carries an alarm inside the network?
+**Built**: `flysoc path` (`cluster.rs` `path`): at each new alarm episode the fly's MBON drive over
+the last 60 s (weighted like the 20 s evidence average) is handed back to Kenyon cells by w x
+(`MushroomBody::kc_drive`), to ALPNs and receptors by synapses x spikes (`detect::credit`, test
+`credit_flows_back_in_proportion_and_is_conserved`), and to the event components on each glomerulus
+(`Encoder::glomeruli`, split out of `neurons`; the encoding tests still pin every odour).
+`FLYSOC_PATH_IMAGES` draws it (`view::path_image`, `docs/paths.png`).
+**Checks**: the count-only identity fly traces to 100% counts in every episode, as it must; all of
+the drive reaches the receptors in every run; the identity fly's 26 LANL final episodes and the
+single fly's 33 are the published counts.
+**Result** (`data/runs/p6/`, `tools/paths.py`; synthetic final set and LANL `final_1`-`3`, once):
+every fly that smells names alarms 58-85% through them (network fly 36% counts, `src` 40%; endpoint
+23%; DNS 42%; single fly 36%). On LANL the endpoint fly's 42 episodes run 82% through host and process
+names. Attack and other episodes differ by at most 7 points in every fly. Half an identity-fly alarm
+runs through ~2% of the 5,177 Kenyon cells, a name-smelling fly's through 9-21%.
+**Meaning**: O16 seen from inside, and a limit on explanations: the path says what carried an alarm,
+not whether it was right. Moving more flies to counts (Phase 9 did it for identity) is the lever the
+trace points at; the network fly needs its names to tell the scanner from an attacker.
+**Caveat**: proportional attribution ignores inhibition and spike timing; it is not a
+counterfactual. "Attack" means an intrusion event in the last 60 s, not that the fly named it.
+**Tooling note**: the first run was stopped after a rebuild changed the binary mid-loop (D4's trap):
+everything reported comes from one binary, rerun from scratch.
+
 ## Solved: simulation and GPU
 
 ### S1. Pull-based simulation was too slow (P0)
