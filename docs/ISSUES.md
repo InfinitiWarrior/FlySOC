@@ -242,8 +242,14 @@ the same source, then ...), rather than any two flies agreeing.
 9101-9120, `data/runs/o13now/fresh.txt`): rule D 0.84 / 0.82 / 0.84 / baseline 0.48, caught 34 of
 80, as before; rule E **0.48 / 0.27 / 0.34 / 0.23, caught 73 of 80** (was 0.84 / 0.41 / 0.68 /
 0.36, 53). The gain is in the leads. Likely cause, not measured per replay: O20's fine scale makes
-a slow spray readable to the identity fly. Red's winners were evolved against the old flies; the
-next step is to let red evolve against these.
+a slow spray readable to the identity fly.
+**Red evolves again** (2026-12-15, `data/runs/red9/`, 6 generations of 8 against rule E, then its 3
+best on backgrounds 9101-9120, `fresh.sh`, which asserts the rule it scores, D6): rule D 0.90 / 0.83
+/ 0.89 / 0.48, caught 32 of 80; rule E **0.67 / 0.44 / 0.47 / 0.23, caught 66 of 80**. Red's best
+sprays only 6 accounts (after a 21-minute scan and a 5-minute pause); the others spray 15 over 15
+minutes, or 8. Red's answer to the fine scale is a smaller count, one the background shows too.
+**Next**: still the kill-chain coordinator above: no single fly's count separates a 6-account
+spray from the background.
 
 ### O14. Every intrusion fills the queue with about 4 alerts, and the scanner adds some (P3, P4; partly fixed by cases)
 **Symptom**: scored as an analyst's queue (M10), rule D raises 43 alerts on the final set: 34 about

@@ -52,7 +52,9 @@ data set, are in [Real data](#real-data-lanl).
   an alert within 2 minutes. Red then evolved against leads: slowing every stage at once, spray
   included, reached 0.84 of the kill chain on unseen backgrounds (O13). Replayed against today's
   flies (after Phases 9-11) on the same backgrounds, leads hold it to 0.48 and catch 73 of 80
-  replays instead of 53; rule D alone is unchanged. Red has not yet evolved against these flies.
+  replays instead of 53; rule D alone is unchanged. Red then evolved against these flies and found a
+  way back: spraying only 6 accounts after a 21-minute scan reaches 0.67 under leads (66 of 80
+  caught).
 - Phase 5, in progress: Lean 4 proofs, checked with no `sorry`, of the encoding, the learning rule
   and the coordinator: weights stay in $(0, w^0]$ over any training run (in $(0, c\,w^0]$ with
   timing-rule dreams, O33), and no single fly can
@@ -1341,8 +1343,22 @@ What happened, round by round:
 
    Rule D is where it was, so the gain is in the leads. The likely cause is O20's fine count scale,
    which gives every failed-user count up to 12 its own glomeruli, so even a slow spray of 15
-   accounts reads clearly; that is not measured per replay. These are red's old winners: red has
-   not evolved against these flies, so the arms race is open, not won.
+   accounts reads clearly; that is not measured per replay.
+9. **Red evolves against today's flies (2026-12-15).** Same evolution as O13 (6 generations of 8,
+   rule E, training backgrounds), then red's 3 best replayed on the same 20 fresh backgrounds
+   (`data/runs/red9/`, `fresh.sh`):
+
+   | red's genome | rule D | rule E |
+   |---|---|---|
+   | #1 21-min scan, spray of **6** accounts, 5-min pause | 0.90 | **0.67** |
+   | #2 21-min scan, 15-min spray of 15 accounts | 0.83 | **0.44** |
+   | #3 15-min scan, spray of 8 accounts | 0.89 | **0.47** |
+   | unchanged Phase 3 intrusion | 0.48 | **0.23** |
+   | caught, of 80 replays | 32 | **66** |
+
+   Red's answer to the fine count scale is to fail with fewer accounts: 6 failed users is a count
+   the background also shows. Leads still hold every genome below O13's 0.84, but red gained back
+   0.19 on its best. The arms race is open.
 
 ![Red vs blue on 20 fresh backgrounds](docs/red_vs_blue.png)
 

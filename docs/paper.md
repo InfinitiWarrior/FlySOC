@@ -161,7 +161,8 @@ fresh backgrounds. It found a low-and-slow scan that evaded the 60 s history. Th
 15-minute counts (E10) and to leads (O12). Red then slowed every stage at once and still reached
 0.84 of the kill chain on unseen backgrounds (O13). Replayed against the flies after Phases 9-11
 on the same backgrounds, leads hold that genome to 0.48 and catch 73 of 80 replays instead of 53.
-Red has not evolved against these flies, so the arms race is open, not won.
+Red then evolved against these flies and found a smaller spray: failing with only 6 accounts, its
+best reaches 0.67 under leads (66 of 80 caught; rule D alone 0.90). The arms race is open.
 
 The synthetic data comes from our own generator. Flies and baselines alike see its assumptions,
 and the flies' advantage there says little about real networks. LANL says more.
