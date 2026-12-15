@@ -13,7 +13,10 @@ ids.txt lines are "<drive id> <path under the OpTC Drive folder>" (ecar/ files o
 gdown.download_folder(id=ROOT, skip_download=True) (FiveDirections/OpTC-data). For each file:
 download it, keep the FLOW START events between internal addresses as LMDEval's extract_optc.py
 does (cl-anssi/LMDEval, Larroche 2026), write them as one tab-separated line each, delete the raw
-file. Resumable: a file whose output exists is skipped. Downloaded data is untrusted: lines are
+file, unless FLYSOC_OPTC_RAW=<dir> keeps it there (under its Drive path; ~1 TB in all), so a different
+extraction never needs the download again. Resumable: a file whose output exists is skipped.
+To pause, `touch data/optc/STOP`: the file in progress is finished, then it exits. Remove STOP and
+rerun to continue. Downloaded data is untrusted: lines are
 parsed as JSON only, nothing in them is executed.
 """
 import gzip, json, os, subprocess, sys
@@ -45,14 +48,23 @@ def extract(raw, out):
 
 def main(ids, outdir, remote=None):
     os.makedirs(outdir, exist_ok=True)
+    stop = os.path.join(os.path.dirname(outdir), "STOP")
     for line in open(ids):
+        if os.path.exists(stop):
+            print(f"{stop} exists: stopping; remove it and rerun to continue", flush=True)
+            return
         fid, path = line.split(maxsplit=1)
         out = os.path.join(outdir, path.strip().removeprefix("ecar/").replace("/", "__") + ".tsv.gz")
-        if os.path.exists(out):
+        keep = os.environ.get("FLYSOC_OPTC_RAW")
+        raw = os.path.join(keep, path.strip()) if keep else out + ".raw"
+        if os.path.exists(out) and (not keep or os.path.exists(raw)):
             continue
-        raw = out + ".raw"
+        if keep:
+            os.makedirs(os.path.dirname(raw), exist_ok=True)
         try:
-            if remote:  # signed-in download: the anonymous per-file quota does not apply
+            if os.path.exists(raw):  # kept from an earlier run
+                ok = True
+            elif remote:  # signed-in download: the anonymous per-file quota does not apply
                 ok = subprocess.run(["rclone", "copyto", f"{remote},root_folder_id={ROOT}:{path.strip()}", raw]).returncode == 0
             else:
                 ok = gdown.download(f"https://drive.google.com/uc?id={fid}", raw, quiet=True)
@@ -62,8 +74,12 @@ def main(ids, outdir, remote=None):
         if not ok:
             print(f"FAILED {path.strip()} (rerun later; done files are skipped)", flush=True)
             continue
+        if os.path.exists(out):  # extracted before the raw file was kept: only keep it now
+            print(f"{path.strip()}: raw kept", flush=True)
+            continue
         n, kept = extract(raw, out)
-        os.remove(raw)
+        if not keep:
+            os.remove(raw)
         print(f"{path.strip()}: {kept} internal flow starts of {n} events", flush=True)
 
 

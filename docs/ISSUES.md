@@ -36,6 +36,15 @@ viewed or downloaded this file recently" (gdown raises instead of returning, so 
 catching it, 3 of 3 files were refused. No mirror exists (only Drive and IEEE DataPort, DOI
 10.21227/edq8-nk52, sign-in needed). `tools/optc.py` now takes an rclone remote and downloads signed
 in, from the same folder (`root_folder_id`).
+**Signing in** (2026-12-15): rclone's shared Google client ID is being retired and Google refused it
+("Error 403: rate_limit_exceeded"). A client ID of one's own works: a Google Cloud project with the
+Drive API enabled and a Desktop OAuth client, on the free Standard tier (no billing account; Drive
+downloads at this volume are far under its quotas), scope `drive.readonly`. The `ecar/` folder is
+970.5 GiB in 366 files; downloads ran at about 14 MB/s. The first file (17-18 Sep, AIA-101-125)
+kept 238,778 internal flow starts of 75,844,927 events, 7.6 MB from 2.7 GB.
+**Raw kept**: `FLYSOC_OPTC_RAW=<dir>` keeps each raw file under its Drive path instead of deleting
+it, so a different extraction never needs the download again. Here on a second drive
+(`/mnt/vmstore/optc-raw`), since the 1.04 TB does not fit beside the repo.
 **Built**: `flysoc optc <redteam.csv> <addresses.json> < flows` (`relations.rs` `optc`): LMDEval's
 deduplication (`dedup`) and address-to-host mapping, the time parser (`optc_time`), the two passes
 and scores below; test `optc_preprocessing`. In the detector a flow is a logon whose user is the
@@ -229,6 +238,12 @@ Rejected: specialists name the same few busy servers all the time, so two of the
 minutes is noise (`data/runs/o13/`).
 **Next**: a coordinator that links an entity's stages in kill-chain order (scan, then logins from
 the same source, then ...), rather than any two flies agreeing.
+**Replayed against today's flies** (2026-12-15, after Phases 9-11; same genomes, same backgrounds
+9101-9120, `data/runs/o13now/fresh.txt`): rule D 0.84 / 0.82 / 0.84 / baseline 0.48, caught 34 of
+80, as before; rule E **0.48 / 0.27 / 0.34 / 0.23, caught 73 of 80** (was 0.84 / 0.41 / 0.68 /
+0.36, 53). The gain is in the leads. Likely cause, not measured per replay: O20's fine scale makes
+a slow spray readable to the identity fly. Red's winners were evolved against the old flies; the
+next step is to let red evolve against these.
 
 ### O14. Every intrusion fills the queue with about 4 alerts, and the scanner adds some (P3, P4; partly fixed by cases)
 **Symptom**: scored as an analyst's queue (M10), rule D raises 43 alerts on the final set: 34 about
@@ -1525,6 +1540,18 @@ the key holds the binary, so the stale binary found its own stale cache.
 (`dreamt ... synapses moved`), which differs between the rules, so the binary is visible in the log.
 **Lesson**: an experiment whose result equals the old one to the digit has probably not run the new
 code. Print something from the new code path.
+
+### D6. A replay script measured rule D twice and called one of them rule E (P4)
+**Symptom**: replaying O13's genomes against today's flies gave identical numbers for rules D and E
+(0.84 / 0.82 / 0.84 / 0.48, caught 34 of 80 for both), which looked like leads had stopped working.
+**Cause**: the one-off script imported `tools/red.py` and then set `red.RULE`, but
+`first_alert(train, path, rule=RULE)` binds its default when the module is imported, so every
+replay scored rule D. Leads did fire: on backgrounds 9102-9104, where D missed genome #2, E caught
+it at about +360 s.
+**Fix**: the rule comes from `FLYSOC_RULE`, as `red.py` documents, and the script asserts
+`red.RULE` matches the rule it reports. Rule E then gave 0.48 / 0.27 / 0.34 / 0.23, 73 of 80 (O13).
+**Lesson**: two rules giving byte-identical results over 80 replays is a measurement to doubt
+before it is a finding.
 
 ### D5. Nothing pinned the inputs, and the LANL slices could not be rebuilt (P7)
 **Symptom**: the README downloaded the connectome from the `main` branches of two GitHub repos;

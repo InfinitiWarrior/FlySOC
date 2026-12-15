@@ -159,7 +159,9 @@ median of +89 s; 87% of its 45 alerts are about an intrusion (README "Phase 3").
 An evolutionary attacker (`tools/red.py`) plays candidate intrusions against the real cluster on
 fresh backgrounds. It found a low-and-slow scan that evaded the 60 s history. That led to the
 15-minute counts (E10) and to leads (O12). Red then slowed every stage at once and still reached
-0.84 of the kill chain on unseen backgrounds (O13). The arms race is not won.
+0.84 of the kill chain on unseen backgrounds (O13). Replayed against the flies after Phases 9-11
+on the same backgrounds, leads hold that genome to 0.48 and catch 73 of 80 replays instead of 53.
+Red has not evolved against these flies, so the arms race is open, not won.
 
 The synthetic data comes from our own generator. Flies and baselines alike see its assumptions,
 and the flies' advantage there says little about real networks. LANL says more.
@@ -183,6 +185,12 @@ names are new everywhere (O16). Removing names and giving each small count its o
 brought it to the count's precision (73%), though the count finds more episodes and names the
 incidents sooner (O20).
 
+![Flies against plain baselines on both final sets, scored alike](accuracy.png)
+
+*Left: on synthetic data the flies name intrusions with few false episodes. Right: on LANL every
+fly but the identity fly raises only false episodes, and the identity fly at best matches the plain
+count of its own input. Drawn by `tools/accuracy_plot.py` from README "Baselines".*
+
 That is the fly catching up with a counter, not beating one. And it does not generalise: on four
 fresh days the same setup names **0 of 6** incidents (O24). The coordinator needs two flies to
 agree, and only one fly can see this red team, which shows only in logons. So the default queue
@@ -204,7 +212,8 @@ entries, where the identity fly names 6 of 25 with 39 (O25, O26).
 Under Larroche's (2026) fair protocol it scores AP 41.1% per event, against 0.09% for Argus, 0.02%
 for Euler and 0.00% for Pikachu (Larroche's table). The protocol scores every remote logon over all
 58 days. That 41% is **one discovery**: C17693 is listed on day 8.42, and 616 of its 1,356 later
-logons are the red team's. It finds 1 of the red team's 4 source computers, 6.7 days after that
+logons are the red team's. Larroche notes that almost all of LANL's labelled malicious logons come
+from that one host, so finding it is most of what the per-event AP can reward. It finds 1 of the red team's 4 source computers, 6.7 days after that
 computer's first red logon. Its AUC (0.952) trails the graph learners, and its rules were chosen on
 LANL with labels in view (O25-O27, O32). A blind test on DARPA OpTC under the same protocol is set
 up, with the detector fixed before seeing the data, and waits on the data download (O34).
@@ -326,8 +335,8 @@ minutes.
   of associative learning. *Cell*.
 - Kent, A. D. (2015). Comprehensive, Multi-Source Cyber-Security Events. Los Alamos National
   Laboratory. doi:10.17021/1179829.
-- Larroche (ANSSI, 2026). A re-evaluation of graph-based lateral movement detectors under one
-  protocol. arXiv:2607.29390. *(Full author list and title to be checked before submission.)*
+- Larroche, C. (2026). On Fair and Realistic Performance Evaluations for Graph-Based Lateral
+  Movement Detectors. ANUBIS '26. arXiv:2607.29390. Code: github.com/cl-anssi/LMDEval.
 - Ho, G. et al. (2021). Hopper: Modeling and Detecting Lateral Movement. USENIX Security.
 - Behrouz, A., Hashemi, F., Javanmard, A. and Mirrokni, V. (2026). Language Models Need Sleep:
   Learning to Self-Modify and Consolidate Memories. arXiv:2606.03979.

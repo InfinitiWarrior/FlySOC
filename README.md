@@ -50,7 +50,9 @@ data set, are in [Real data](#real-data-lanl).
   low-and-slow scan. Blue answered twice: 15-minute history counts (E10), and leads, a second alert
   tier for a specialist that is sure of itself (O12). With leads, all 10 held-out intrusions raise
   an alert within 2 minutes. Red then evolved against leads: slowing every stage at once, spray
-  included, still reaches 0.84 of the kill chain on unseen backgrounds (O13; measured before Phase 9): blue's next round.
+  included, reached 0.84 of the kill chain on unseen backgrounds (O13). Replayed against today's
+  flies (after Phases 9-11) on the same backgrounds, leads hold it to 0.48 and catch 73 of 80
+  replays instead of 53; rule D alone is unchanged. Red has not yet evolved against these flies.
 - Phase 5, in progress: Lean 4 proofs, checked with no `sorry`, of the encoding, the learning rule
   and the coordinator: weights stay in $(0, w^0]$ over any training run (in $(0, c\,w^0]$ with
   timing-rule dreams, O33), and no single fly can
@@ -199,6 +201,7 @@ python3 -I tools/live.py linux | ./target/release/flysoc live normal.jsonl  # Ph
 python3 -I tools/lanl.py --logons 2559600 | cargo run --release -- relations > alerts.jsonl  # LANL days 0-29.6
 cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-event AP on all of LANL (O32)
 uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
+# FLYSOC_OPTC_RAW=<dir> keeps the raw eCAR there instead of deleting it (970 GiB); touch data/optc/STOP pauses after the current file
 zcat data/optc/flows/*.tsv.gz | cargo run --release -- optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json  # fair protocol on OpTC (O34)
 cargo test --release            # 42 tests, below
 ```
@@ -1324,6 +1327,22 @@ What happened, round by round:
    slow spray for about 6 s. Two specialists agreeing over a longer horizon (10-40 minutes) caught
    everything but alarmed in 42-45 seconds of plain traffic, so it was rejected (O13). Blue's
    next answer has to link an entity's stages in kill-chain order, not just count agreeing flies.
+8. **Today's flies against red's winners (2026-12-15).** The same three genomes on the same 20
+   backgrounds, against the flies after Phases 9-11 (identity fly on counts only, fine scale,
+   fan-out vote), nothing retrained for red (`data/runs/o13now/`):
+
+   | red's genome | rule D | rule E |
+   |---|---|---|
+   | #1 | 0.84 | **0.48** |
+   | #2 | 0.82 | **0.27** |
+   | #3 | 0.84 | **0.34** |
+   | unchanged Phase 3 intrusion | 0.48 | **0.23** |
+   | caught, of 80 replays | 34 | **73** |
+
+   Rule D is where it was, so the gain is in the leads. The likely cause is O20's fine count scale,
+   which gives every failed-user count up to 12 its own glomeruli, so even a slow spray of 15
+   accounts reads clearly; that is not measured per replay. These are red's old winners: red has
+   not evolved against these flies, so the arms race is open, not won.
 
 ![Red vs blue on 20 fresh backgrounds](docs/red_vs_blue.png)
 
@@ -1994,8 +2013,10 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
   *Neural Computation*.
 - Timing-dependent plasticity for dreams (O33): Handler et al. 2019, *Distinct dopamine receptor
   pathways underlie the temporal sensitivity of associative learning*, *Cell*.
-- Fair LANL and OpTC protocol (O32, O34): Larroche (ANSSI), 2026,
-  [arXiv:2607.29390](https://arxiv.org/abs/2607.29390), with its evaluation code LMDEval.
+- Fair LANL and OpTC protocol (O32, O34): C. Larroche (ANSSI), *On Fair and Realistic Performance
+  Evaluations for Graph-Based Lateral Movement Detectors*, ANUBIS '26,
+  [arXiv:2607.29390](https://arxiv.org/abs/2607.29390), with its evaluation code
+  [LMDEval](https://github.com/cl-anssi/LMDEval).
 - Real enterprise telemetry: Los Alamos National Laboratory, *Comprehensive, Multi-Source
   Cyber-Security Events* (A. D. Kent 2015, [doi:10.17021/1179829](https://doi.org/10.17021/1179829),
   [csr.lanl.gov/data/cyber1](https://csr.lanl.gov/data/cyber1/)), released under CC0. The files are
