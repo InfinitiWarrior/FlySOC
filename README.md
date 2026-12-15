@@ -132,6 +132,9 @@ data set, are in [Real data](#real-data-lanl).
   Linux machine's logs into events ([Phase 12](#phase-12-live-mode)). Fed the holdout through stdin,
   it prints the same 447 alerts as `cluster`, byte for byte; at real speed it keeps up and takes a
   mark within a second. The week on a live network is O36, open.
+- Phase 14, first draft: [docs/paper.md](docs/paper.md) collects the method, the held-out results
+  against the baselines, the Lean proofs and what they cover, and the negative results. Every number
+  in it is copied from this README or ISSUES; when one changes here, change it there too.
 
 ### Roadmap: phases added after Phase 7
 
@@ -1960,6 +1963,7 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/cases.py` | Scores the cases the coordinator groups alerts into (O14) |
 | `tools/lanl.py`, `tools/lanl_score.py` | LANL slices → FlySOC telemetry; per-fly alarms scored by the entity they name |
 | `tools/lanl_relations.py` | Python reference for `flysoc relations`, with its self-checks (O25) |
+| `docs/paper.md` | Phase 14: the write-up draft (numbers copied from README and ISSUES) |
 | `tools/live.py` | Phase 12: Zeek, Sysmon/Windows and local Linux logs to FlySOC events; `check` tests the parsers |
 | `tools/pace.py` | Phase 12 test: replays an event file at real speed into `flysoc live` |
 | `tools/paths.py` | Phase 6: summarises `flysoc path` per fly, attack and other episodes |
@@ -1988,6 +1992,10 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
   control facilitates memory consolidation in Drosophila*, *Science*; Shen, Dasgupta and Navlakha
   2023, *Reducing catastrophic forgetting with associative learning: a lesson from fruit flies*,
   *Neural Computation*.
+- Timing-dependent plasticity for dreams (O33): Handler et al. 2019, *Distinct dopamine receptor
+  pathways underlie the temporal sensitivity of associative learning*, *Cell*.
+- Fair LANL and OpTC protocol (O32, O34): Larroche (ANSSI), 2026,
+  [arXiv:2607.29390](https://arxiv.org/abs/2607.29390), with its evaluation code LMDEval.
 - Real enterprise telemetry: Los Alamos National Laboratory, *Comprehensive, Multi-Source
   Cyber-Security Events* (A. D. Kent 2015, [doi:10.17021/1179829](https://doi.org/10.17021/1179829),
   [csr.lanl.gov/data/cyber1](https://csr.lanl.gov/data/cyber1/)), released under CC0. The files are
