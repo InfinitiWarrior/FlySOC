@@ -877,6 +877,32 @@ have shadowed a buffer of that name, so the buffer is `path_glow`.
 **Tooling note**: the first run was stopped after a rebuild changed the binary mid-loop (D4's trap):
 everything reported comes from one binary, rerun from scratch.
 
+### O37. The endpoint fly on counts only, after Phases 9-11: names every intrusion, alarms 24x longer (P6 follow-up, measured, not adopted)
+**Question**: O35 points at counts as the lever, and LANL's endpoint fly alarms 82% through names.
+O16's test of this (endpoint and identity both on counts) predates the fine count scale and the
+leads. Does it pay now?
+**Run** (`data/runs/o37/run.sh`; eval sets only: LANL `eval_1`-`2` with `calib_wd`, synthetic
+`cluster_eval_21`-`25`; arms: today's default against `FLYSOC_HISTORY_ONLY=identity,endpoint`).
+**Result**:
+
+| eval, summed | default | endpoint on counts |
+|---|---|---|
+| synthetic, endpoint fly: intrusions caught | 5/10 | 10/10 |
+| synthetic, endpoint fly: false alert seconds | 20 of 2,809 | 485 of 2,809 |
+| synthetic, endpoint fly: median first naming | +260 s (2 named) | +472 s (10 named) |
+| synthetic, rule D | 10/10, 23/50, 0 false s | unchanged |
+| synthetic, rule E | 10/10, 35/50, 16 false s | 10/10, 35/50, 32 false s |
+| LANL, endpoint fly: false alert seconds | 33 of 7,419 | 8 of 7,419 |
+| LANL, identity fly and rules D/E | | unchanged |
+
+**Decision**: not adopted, so the final sets were not run. On counts the endpoint fly names every
+synthetic intrusion, but 3-4 minutes later than the network, single and identity flies already do,
+and it alarms 24x longer on the background; rule E's false seconds double. On LANL it is quieter
+but still names nothing. Rule D does not move either way.
+**Lesson**: a fly that names what others already name, later, adds only noise. The lever O35 points
+at is real for a fly whose signal is a count (identity); the endpoint fly's attack signal is which
+process ran, and that is a name.
+
 ## Solved: simulation and GPU
 
 ### S1. Pull-based simulation was too slow (P0)

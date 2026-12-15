@@ -1549,7 +1549,10 @@ the history components, the identity fly is silent on ordinary logons and the co
 minute and 15 minutes), not the event's fields (`HISTORY_ONLY` in `cluster.rs`;
 `FLYSOC_HISTORY_ONLY` overrides, empty for none). The network fly keeps its names: it has to tell
 the authorised scanner from an attacker, and without them it alarmed for 534 seconds of the eval set
-instead of 230. The endpoint fly gained little (O16).
+instead of 230. The endpoint fly gained little (O16). Retested after Phases 9-11 (O37, eval only):
+on counts it names all 10 synthetic intrusions instead of 5, but minutes after the other flies, with
+485 false alert seconds instead of 20 and rule E's false seconds doubled (16 to 32). It keeps its
+names.
 
 | chosen on | before | after |
 |---|---|---|

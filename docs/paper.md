@@ -272,7 +272,10 @@ Each is logged with numbers in docs/ISSUES.md:
   fire at once every minute or so, whatever the input.
 - **Names drown counts on a big network** (O16, O24, O35). This is the central failure. Hashed
   identities are novel everywhere on a real network, so a fly that smells them is a novelty
-  detector, and novelty is not an attack.
+  detector, and novelty is not an attack. Counts are not a cure for every fly: on counts only, the
+  endpoint fly named every synthetic intrusion but later than the other flies, and alarmed about 24
+  times longer on the background, so it was rejected on the evaluation sets and never run on the
+  final sets (O37). Its attack signal is which process ran.
 - **The connectome does not integrate over time** (O29). We looked for neurons downstream of the
   MBONs to replace the hand-written 20 s evidence average. Under this model they latch or time out
   instead of summing.
