@@ -7,8 +7,8 @@ the entry it comes from is named. When a number there changes, change it here to
 
 - We ran the real wiring of a fruit fly's smell circuit (9,262 neurons from the FlyWire connectome)
   on a GPU and taught it, the way flies learn odours, which security events are harmless.
-- **Synthetic data: it works.** The fly names all 10 held-out intrusions with no false alarm, at a
-  median of +78 s; the fastest baseline that also names all 10 takes 240 s.
+- **Synthetic data: it works.** The fly names all 10 held-out intrusions with no false alarm
+  episode, at a median of +78 s; the fastest baseline that also names all 10 takes 240 s.
 - **Real data (LANL): it does not.** On a big network every host and user name is new, so the fly
   reacts to novelty, not attacks. Even fixed, it only matches a plain counter, and on fresh days
   it names 0 of 6 incidents.
@@ -92,7 +92,9 @@ synapses' worth of input. Per-event novelty alone cannot see a scan or a passwor
 many ordinary events (E7). Each event therefore also carries history counts: the number of
 distinct values (ports, failed users, processes, DNS names) seen under its key in the last 60 s
 and 15 min. A count's bucket $b(n) = \lfloor \log_2 n \rfloor + 1$ lights four neighbouring
-glomeruli in a reserved range, so close magnitudes share glomeruli and distant ones do not.
+glomeruli in a reserved range, so close magnitudes share glomeruli and distant ones do not. The
+identity fly smells only its counts, no fields, on a finer scale: every count up to 12 has its own
+bucket (O16, O20).
 
 **Learning.** Kenyon cell to MBON weights start at $w^0_j$ (16 times the synapse count). Each
 second, with $\alpha_j$ the spikes of synapse $j$'s Kenyon cell, a slow drift $\rho = 0.002$ pulls
@@ -102,7 +104,8 @@ is a convex combination toward $w^0_j$ or a shrink toward 0, so learning can onl
 safe.
 
 **Alarms.** A fly's evidence is a 20 s exponential average of its MBON spikes. It fires above the
-99.5th percentile of its evidence on calm seconds from training and a separate calibration file.
+99.5th percentile of its evidence on calm seconds from training and a separate calibration file,
+and only if the history count behind its suspects is at least 2 (O18).
 Four specialists (network, identity, endpoint, DNS) each smell one kind of event; a generalist
 smells everything. The coordinator raises an *incident* (rule D) when the generalist fires naming
 an entity that a specialist also named within 300 s. Where rule D is silent, it raises a *lead*
@@ -162,7 +165,13 @@ fresh backgrounds. It found a low-and-slow scan that evaded the 60 s history. Th
 0.84 of the kill chain on unseen backgrounds (O13). Replayed against the flies after Phases 9-11
 on the same backgrounds, leads hold that genome to 0.48 and catch 73 of 80 replays instead of 53.
 Red then evolved against these flies and found a smaller spray: failing with only 6 accounts, its
-best reaches 0.67 under leads (66 of 80 caught; rule D alone 0.90). The arms race is open.
+best reaches 0.67 under leads (66 of 80 caught; rule D alone 0.90). Blue's answer is a third lead
+rule, F: a specialist naming the same source in a second alarm episode within 600 s, which is what
+a slow stage does to a fly. On 20 new backgrounds red's best then reach 0.10-0.12 and all 80
+replays are caught. The cost: on the final set the lead queue falls from 85% to 65% precision
+(O38). Red then evolved against rule F for 6 generations and found nothing better than a plain fast
+intrusion: on 20 new backgrounds its best reach 0.15-0.18, the unchanged intrusion 0.17, and all
+80 replays are caught. One search of 48 genomes is not a proof that no gap is left.
 
 The synthetic data comes from our own generator. Flies and baselines alike see its assumptions,
 and the flies' advantage there says little about real networks. LANL says more.
@@ -198,8 +207,8 @@ agree, and only one fly can see this red team, which shows only in logons. So th
 held 133 alerts, 1 about the red team (O21).
 
 **The relationship detector.** Diagnosing the identity fly led to a plain detector with no fly in
-it. The literature's lead was Hopper (Ho et al. 2021), which detects
-lateral movement from credential switches. Credential switching alone found 0 of 9 development
+it. The literature's lead was Hopper (Ho et al. 2021), which
+detects lateral movement from credential switches. Credential switching alone found 0 of 9 development
 incidents, so the detector counts three signals per source over an hour, learning only from human
 accounts:
 - logons whose (user, source, destination) pairs are all new;
@@ -214,8 +223,8 @@ Under Larroche's (2026) fair protocol it scores AP 41.1% per event, against 0.09
 for Euler and 0.00% for Pikachu (Larroche's table). The protocol scores every remote logon over all
 58 days. That 41% is **one discovery**: C17693 is listed on day 8.42, and 616 of its 1,356 later
 logons are the red team's. Larroche notes that almost all of LANL's labelled malicious logons come
-from that one host, so finding it is most of what the per-event AP can reward. It finds 1 of the red team's 4 source computers, 6.7 days after that
-computer's first red logon. Its AUC (0.952) trails the graph learners, and its rules were chosen on
+from that one host, so finding it is most of what the per-event AP can reward. It finds 1 of the
+red team's 4 source computers, 6.7 days after that computer's first red logon. Its AUC (0.952) trails the graph learners, and its rules were chosen on
 LANL with labels in view (O25-O27, O32). A blind test on DARPA OpTC under the same protocol is set
 up, with the detector fixed before seeing the data, and waits on the data download (O34).
 
@@ -231,7 +240,8 @@ following about the encoding, learning and coordinator as coded (README "Lean 4"
   that harmless traffic lit.
 - **Encoding.** History buckets are monotone, and codes overlap by exactly $\max(0, 4 - |b - b'|)$.
 - **Coordinator.** Every incident is also an alert. Under rules D and E no fly can raise an
-  incident or a lead alone. The fan-out gate only removes alerts. The simpler rule B has a
+  incident or a lead alone; rule F's persistent leads (O38) come from one fly by design and are
+  outside this theorem. The fan-out gate only removes alerts. The simpler rule B has a
   counterexample.
 
 The proofs use real numbers where the code uses `f32`, and they bound the MBON's synaptic drive,
@@ -299,7 +309,7 @@ Each is logged with numbers in docs/ISSUES.md:
 `flysoc live` trains on a recording of a network's own normal traffic. It then reads events from
 stdin as they happen, with adapters for Zeek, Sysmon/Windows event logs and a single Linux machine
 (`tools/live.py`), and learns from analyst marks typed into a file. Fed the holdout through stdin it
-prints `cluster`'s 447 alerts byte for byte. Replayed at real speed it keeps up and takes a mark
+prints `cluster`'s alerts byte for byte (449 with rule F's leads). Replayed at real speed it keeps up and takes a mark
 within a second. A week on a live network is open (O36).
 
 ## 9. Threats to validity
@@ -322,7 +332,7 @@ within a second. A week on a live network is open (O36).
 
 `tools/setup.sh` downloads the connectome at pinned commits and checks every input and output by
 SHA-256. The conversion, both generators, 17 of 21 LANL slices and cold training rebuild byte for
-byte; the other 4 slices differ in one token no fly smells (D5). CI runs the 42 Rust tests, the data
+byte; the other 4 slices differ in one token no fly smells (D5). CI runs the 43 Rust tests, the data
 check, and Lean with an axiom audit. From a fresh clone to the first alerts takes about three
 minutes.
 

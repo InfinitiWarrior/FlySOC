@@ -252,26 +252,37 @@ pub enum Rule {
     /// specialist that is sure can stand in for the single fly, which drowns slow attacks in the
     /// volume of everything else it smells (ISSUES O12).
     ConfirmedOrStrong,
+    /// `ConfirmedOrStrong`, or a specialist naming now, as its top suspect, an entity it already
+    /// named in an earlier episode (EPISODE_S apart) within `persist_s` (600 s, FLYSOC_PERSIST_S; 900 and
+    /// 1800 gave the same on the eval set): a slow stage fires a fly
+    /// briefly, again and again, about the same attacker (ISSUES O38).
+    Persistent,
 }
+
+/// Alarm seconds this far apart are separate episodes.
+const EPISODE_S: usize = 60;
 
 /// How far above its threshold a specialist must be to stand in for the single fly. Chosen on the
 /// eval set and red's backgrounds 9001-9020; alone, without a second fly, even 3x gave 65
 /// false-alarm seconds on the eval set (ISSUES O12).
 const STRONG: f64 = 1.5;
 
-pub const RULES: [(Rule, &str); 5] = [
+pub const RULES: [(Rule, &str); 6] = [
     (Rule::Team, "A team"),
     (Rule::TeamOrSingle, "B team|single"),
     (Rule::AllVote, "C all vote"),
     (Rule::Confirmed, "D confirmed"),
     (Rule::ConfirmedOrStrong, "E D|strong pair"),
+    (Rule::Persistent, "F E|persistent"),
 ];
 /// The rule for incidents in `watch` and the JSON output.
 pub const RULE: Rule = Rule::Confirmed;
 /// The rule for leads: alarms below incident level that RULE does not raise. A lead is a strong
 /// specialist with a second fly agreeing, the shape of a low-and-slow attack the single fly drowns
-/// (ISSUES O12). It costs a few more look-alike alerts, so it is a separate, lower tier.
-pub const LEAD: Rule = Rule::ConfirmedOrStrong;
+/// (ISSUES O12), or a specialist naming the same suspect in a second episode (O38: red's slow
+/// stages fire a fly briefly, again and again). It costs look-alike alerts, so it is a separate,
+/// lower tier, and a persistent lead has one fly behind it, not two.
+pub const LEAD: Rule = Rule::Persistent;
 
 /// Turns each second's MBON spikes and suspects per fly into fly alarms, one second at a time,
 /// and answers whether a `Rule` raises an incident.
@@ -281,6 +292,9 @@ pub struct Coordinator {
     fired: Vec<Option<(usize, Vec<String>)>>, // per fly: last second it fired, and its suspects then
     cases: Vec<(std::collections::HashSet<String>, usize)>, // per case: entities named in it, last alert
     roster: Vec<bool>, // per fly: may it fire on this telemetry (FLYSOC_ROSTER, O21)
+    // per fly: top suspect -> (last second named, this episode's start, the previous episode's start)
+    episodes: Vec<std::collections::HashMap<String, (usize, usize, Option<usize>)>>,
+    persist_s: usize, // FLYSOC_PERSIST_S
 }
 
 /// A case stays open this long after its last alert. Chosen on the eval set: 300 s split 9 of 10
@@ -289,7 +303,7 @@ const CASE_S: usize = 600;
 
 impl Coordinator {
     pub fn new(thresholds: &[f64]) -> Self {
-        Self { thresholds: thresholds.to_vec(), ema: vec![0.0; thresholds.len()], fired: vec![None; thresholds.len()], cases: Vec::new(), roster: roster() }
+        Self { thresholds: thresholds.to_vec(), ema: vec![0.0; thresholds.len()], fired: vec![None; thresholds.len()], cases: Vec::new(), roster: roster(), episodes: vec![Default::default(); thresholds.len()], persist_s: std::env::var("FLYSOC_PERSIST_S").ok().and_then(|v| v.parse().ok()).unwrap_or(600) }
     }
 
     /// Fly `f`'s evidence now, in multiples of its threshold.
@@ -307,6 +321,13 @@ impl Coordinator {
             now[f] = s >= detect::WARMUP_S && self.ema[f] > self.thresholds[f] && fan[f] && self.roster.get(f).copied().unwrap_or(true);
             if now[f] {
                 self.fired[f] = Some((s, suspects[f].clone()));
+                if let Some(e) = suspects[f].first() {
+                    let ep = self.episodes[f].entry(e.clone()).or_insert((s, s, None));
+                    if s - ep.0 >= EPISODE_S {
+                        *ep = (s, s, Some(ep.1));
+                    }
+                    ep.0 = s;
+                }
             }
         }
         now
@@ -371,6 +392,13 @@ impl Coordinator {
                 let strong: Vec<usize> = (0..SPECIALISTS).filter(|&f| now[f] && self.ema[f] >= STRONG * self.thresholds[f]).collect();
                 quorum(&all, &[single]).or_else(|| quorum(&all, &strong))
             }
+            Rule::Persistent => self.incident(s, now, suspects, Rule::ConfirmedOrStrong).or_else(|| {
+                (0..SPECIALISTS).filter(|&f| now[f]).find_map(|f| {
+                    let e = suspects[f].first()?;
+                    let prev = self.episodes[f].get(e)?.2?;
+                    (s - prev <= self.persist_s).then(|| (1.0 / all.len() as f32, e.clone()))
+                })
+            }),
         }
     }
 }
@@ -1334,6 +1362,33 @@ mod tests {
         assert!(c.strength(1) > 10.0, "but its evidence still accumulates: {}", c.strength(1));
         // once its suspects show fan-out, it fires at once: no waiting for the average to refill
         assert_eq!(c.second(100, &[100, 100], &sus, &[true, true]), [true, true]);
+    }
+
+    #[test]
+    fn rule_f_needs_a_second_episode_about_the_same_suspect_within_the_window() {
+        // O38: one specialist fires briefly, again and again, about the same source
+        let mut c = Coordinator::new(&[1.0; 5]);
+        c.roster = vec![true; 5];
+        c.persist_s = 600;
+        let (net, quiet) = (vec![vec!["10.0.0.17".to_string()]; 5], [100, 0, 0, 0, 0]);
+        let at = |c: &mut Coordinator, s: usize, mbon: [u32; 5]| {
+            let now = c.second(s, &mbon, &net, &[true; 5]);
+            c.incident(s, &now, &net, Rule::Persistent)
+        };
+        let mut f = None;
+        for s in 0..30 {
+            f = at(&mut c, s, quiet);
+        }
+        assert!(f.is_none(), "one episode is not persistence");
+        for s in 30..200 {
+            at(&mut c, s, [0; 5]); // the evidence decays below threshold
+        }
+        let again = (200..260).find_map(|s| at(&mut c, s, quiet));
+        assert_eq!(again.map(|x| x.1).as_deref(), Some("10.0.0.17"), "a second episode within 600 s raises it");
+        assert!(c.incident(260, &[false; 5], &net, Rule::Persistent).is_none(), "and only while the fly fires");
+        // too late: the earlier episode is out of the window
+        c.persist_s = 10;
+        assert!(c.incident(259, &[true, false, false, false, false], &net, Rule::Persistent).is_none());
     }
 
     #[test]

@@ -10,7 +10,9 @@ Each entry follows this shape:
 > **Fix**: what changed, and where.
 > **Lesson**: what to remember (optional).
 
-Phases follow the design notes' roadmap: P0 viewer, P1 encoding, P2 learning, P3 cluster.
+Phases follow the roadmap in README "Status": P0 viewer, P1 encoding, P2 learning, P3 cluster, P4
+red vs blue, P5 proofs, P6 alarm paths, P7 reproducibility, P8 baselines, P9 counts and time, P10
+marks and sleep, P11 explanations, P12 live mode, P14 write-up.
 
 ---
 
@@ -26,9 +28,10 @@ out of 36.2 million, Pikachu / Euler / Argus score AP 0.01% / 0.00% / 0.01% on l
 **Found so far**: OpTC's `ecar-bro/` folder (156 files, ~83 MB each) is the cheap one, but it holds
 the flows Bro saw, which are internal-to-external: on SysClient0201's red day 218,505 events, all
 from 142.x to outside addresses, none of them labelled. The protocol needs internal FLOW START events
-from the endpoint data in `ecar/`: 366 files of 0.1-4.1 GB, about 1 TB compressed, about 11 MB/s
-from Google Drive (about a day). `tools/optc.py` streams it: one file at a time, keeps internal FLOW
-START events exactly as LMDEval's `extract_optc.py` filters them, deletes the raw file, resumes. On
+from the endpoint data in `ecar/`: 366 files of 0.1-4.1 GB, about 1 TB compressed (970.5 GiB,
+measured below). `tools/optc.py` streams it: one file at a time, keeps internal FLOW START events
+exactly as LMDEval's `extract_optc.py` filters them, deletes the raw file unless told to keep it
+("Raw kept" below), resumes. On
 one 110 MB red-day file it kept 3,716 of 1,759,566 events. Labels: LMDEval's `optc_redteam.csv`
 (event ids), addresses: `optc_known_addresses.json`, both in `data/optc/`.
 **Drive refuses anonymous downloads**: the first run stopped at file 1 with "Too many users have
@@ -81,8 +84,9 @@ team's computer in both daytime incidents among 21 alarms in 4 hours; it misses 
 campaign (O15). Weekday calibration was needed (M11).
 **Limits of the data**: LANL labels only the red team's logons, so only the identity fly can be
 scored; process names and most ports are anonymised, DNS has no domain names, flows end on day 15.
-**Next**: O15, then report on the final slices (days 12-14). OTRF Security-Datasets would label
-endpoint activity.
+**Since**: O15's evening miss is caught (Phase 9), the final slices are reported (O16, O20), and
+fresh days show the fly does not generalise (O24). **Next**: a second real dataset judged blind,
+DARPA OpTC (O34). OTRF Security-Datasets would label endpoint activity.
 
 ### O15. Low-and-slow lateral movement with stolen accounts (LANL eval_2)
 **Symptom**: on eval_2 (day 8, 19:00-23:00) the red team logs on 136 times from `C17693` with 18
@@ -134,35 +138,6 @@ every minute or so (see S8).
 The proper fix would be homeostasis, or the layered rule from L2 applied brain-wide.
 
 
-### O10. Red's undetected intrusions were lucky backgrounds (P4)
-**Symptom**: in the first red run (8 generations of 8), 19 of 64 candidates were never caught, from
-generation 0 on. Replayed into 3 fresh backgrounds, red's 3 best were caught 11 times out of 12
-(mean progress 0.56-0.65 instead of 1.0).
-**Cause**: every generation scored each candidate on one background. Whether rule D fires depends
-on the single fly crossing its threshold, which background traffic pushes either way, so red was
-selecting lucky backgrounds, not evasions (the winner's curse).
-**Tried**: each candidate scored on 3 fresh backgrounds per generation, ranked by the mean
-(`BACKGROUNDS` in `tools/red.py`; the single-background run is kept in `data/runs/red_1bg/`). Red
-again found intrusions uncaught on all 3. Replayed into 5 backgrounds never used in evolution
-(seeds 8001-8005), its 3 best reached mean progress 0.43, 0.68 and 0.68, against 0.66 for the
-unchanged baseline intrusion. Changing one stage at a time: slow exfiltration 0.65, slow spray 0.42,
-slow scan 0.64. Blue caught 28 of the 35.
-**What it means**: with this blue, when an intrusion is caught depends more on the background
-traffic than on the intrusion's pacing. Red's optimiser cannot beat that noise with 3 samples, and
-no pacing change reliably evades. Blue missing 1 in 5 regardless is the real weakness.
-**Update**: with thresholds calibrated on 14,000 calm seconds (L8), red's #2 and #3 (scan over
-900 s, exfiltration over 1600 s) reach progress 0.94 against both blues on backgrounds 7001-7003:
-caught only late in exfiltration. On the earlier thresholds they reached 0.68.
-**Update 2**: on 20 fresh backgrounds (9001-9020) the picture is clear. With the 60 s history, red
-progress was 0.60, 0.83, 0.83 for red's best three and 0.53 for the baseline (50 of 80 caught);
-with E10, 0.58, 0.79, 0.79 and 0.33 (44 of 80). Red's slow scan is a real evasion (O12): 5 seeds
-(8001-8005) had suggested E10 fixed it (0.84 → 0.52), and that too was luck.
-**Update 3**: red now scores each candidate on 8 backgrounds per generation (`BACKGROUNDS`,
-`PARALLEL` = 8). The noise is no longer what it finds: its winners hold up on unseen backgrounds
-(O13).
-**Lesson**: an optimiser finds the noise in its fitness function. Score on several draws, and
-re-check winners on draws they never saw.
-
 ### O12. Low-and-slow scans evade rule D because the single fly drowns them (P4; partly fixed by leads)
 **Symptom**: on 20 fresh backgrounds (seeds 9001-9020), red's #2 and #3 (37 ports over 900 s,
 exfiltration over 1600 s) reach kill-chain progress 0.79: usually never caught. With the 15-minute
@@ -189,7 +164,7 @@ extra look-alike alerts (7 of 50 on the eval set) are too many to call incidents
 tier: `Coordinator::alert` returns an incident when D fires and a lead when only E does (JSON
 `"kind"`, and the `watch` status line). Reported on data not used to choose: final set, D 10/10 at
 +89 s with 20/50 look-alikes and 2 false seconds; incidents plus leads 10/10 at +60 s, all within
-2 minutes, 24/50, 2. Red on backgrounds 9101-9120: progress 0.38, 0.51, 0.68, 0.36 against D's
+2 minutes, 24/50, 2 (since Phase 9: +75 s, 9 of 10 within 2 minutes, 26/50, 2; README "Phase 3"). Red on backgrounds 9101-9120: progress 0.38, 0.51, 0.68, 0.36 against D's
 0.38, 0.70, 0.73, 0.49; 58 of 80 alerted instead of 52.
 **Still open**: red's #3 sprays only 8 accounts, too few for the identity fly, so nothing names the
 scanning workstation with the network fly and it reaches 0.68. Next: a lead from one specialist
@@ -248,8 +223,9 @@ best on backgrounds 9101-9120, `fresh.sh`, which asserts the rule it scores, D6)
 / 0.89 / 0.48, caught 32 of 80; rule E **0.67 / 0.44 / 0.47 / 0.23, caught 66 of 80**. Red's best
 sprays only 6 accounts (after a 21-minute scan and a 5-minute pause); the others spray 15 over 15
 minutes, or 8. Red's answer to the fine scale is a smaller count, one the background shows too.
-**Next**: still the kill-chain coordinator above: no single fly's count separates a 6-account
-spray from the background.
+**Answered by O38**: linking stages in kill-chain order would not have helped (the identity fly
+fires only once the spray starts, when rule E already catches it); persistence of one fly about one
+source does, at a cost in queue precision.
 
 ### O14. Every intrusion fills the queue with about 4 alerts, and the scanner adds some (P3, P4; partly fixed by cases)
 **Symptom**: scored as an analyst's queue (M10), rule D raises 43 alerts on the final set: 34 about
@@ -289,10 +265,11 @@ named works. Forbidding servers to join a case on their own split 7 of 10 intrus
 servers do join. Window, eval set (rule D incident cases): 300 s, 18 cases, 9 of 10 intrusions split
 (stages are minutes apart); **600 s**, 8 cases, 1 split, 3 holding two intrusions; 900 s, 7 cases, 1
 split, 4 holding two. Reported (`tools/cases.py`, `data/runs/fp/`): final set, 43 queue alerts → 5
-cases, all about intrusions, none split; holdout 2 cases, one per intrusion.
+cases, all about intrusions, none split; holdout 2 cases, one per intrusion. (With today's flies:
+45 alerts → 5 cases, README "Phase 3".)
 **Still open**: on the final set every case holds both of its file's intrusions (they share
-servers within 10 minutes), and the 9 alerts about no intrusion are folded into those cases rather
-than shown alone, so a case can hide an unrelated alert. A network with more than 5 servers would
+servers within 10 minutes), and the alerts about no intrusion (9 then, 6 today: 1 scanner, 5 about nothing) are folded into
+those cases rather than shown alone, so a case can hide an unrelated alert. A network with more than 5 servers would
 show whether this is the synthetic network or the linking.
 
 ---
@@ -321,7 +298,7 @@ name 2 of 6 incidents. Synthetic final: rule D unchanged; rule E +75 s, 26/50, 4
 **Tried**: every fly on counts only. The network fly lost the scanner/attacker distinction (eval
 534 false seconds, was 230; rule D 22, was 0) and LANL's dns fly raised 49 false episodes. The
 endpoint fly as well as identity: synthetic false episodes 11 to 4, LANL 3 to 1, but still 2 of 10
-intrusions named and rule E +80 s: not worth it.
+intrusions named and rule E +80 s: not worth it. (Retested after Phases 9-11: O37, still not.)
 **Why the count still wins** (P9 probe, counts-only fly): each injected logon still fires 40-100
 Kenyon cell spikes, the same at count 1 and 16, and adds ~0 readout spikes. The Kenyon cells see
 the counts; the output synapses learned to ignore them, because the learning rule depresses a
@@ -508,8 +485,8 @@ accuracy on real data, test on days that played no part in any earlier decision.
 **Symptom**: O24, the identity fly names 2 of 9 dev incidents and 2 of 10 on the sealed days.
 **What the literature suggested**: [Hopper](https://arxiv.org/abs/2105.13442) (Ho et al., USENIX
 Security 2021) detects lateral movement from credential switches. A
-[re-evaluation of graph detectors](https://arxiv.org/abs/2607.29390) reports about 0.98 AUC and 0.02
-average precision for Euler on LANL, so everything here is judged by queue precision, never AUC.
+[re-evaluation of graph detectors](https://arxiv.org/abs/2607.29390) reports about 0.98 AUC and 0.02%
+average precision for Euler on LANL (O32), so everything here is judged by queue precision, never AUC.
 **Tried on dev** (days 8, 15, 20, 21, 22; 9 incidents): credential switching alone found **0 of 9**
 and was dropped. New-relationship bursts found 4 of 9, failed users 4 of 9. Requiring two signals on
 one source within an hour gave 4 alerts, 1 false.
@@ -607,7 +584,7 @@ analyst look around a confirmed machine, but it is not an alert.
 marks logged. **Built**: `flysoc live` (`cluster.rs` `live`; `Player::push` takes events as they
 arrive), `tools/live.py` (Zeek, Windows/Sysmon, local Linux), live marks (`FLYSOC_LIVE_MARKS`,
 `MushroomBody::mark_safe`, weights kept in `<marks>.fly`). **Checked**: the holdout through stdin
-gives `cluster`'s 447 alerts byte for byte; at real speed over 700 s, 48 alerts the same, and a mark
+gives `cluster`'s 447 alerts byte for byte (449 since O38, rechecked); at real speed over 700 s, 48 alerts the same, and a mark
 taken within a second (README "Phase 12"). **Waiting on**: a network to run it on, and a recording
 of its normal traffic to train on.
 **Found while building the Linux source** (`tools/live.py linux`, all fixed):
@@ -621,8 +598,6 @@ of its normal traffic to train on.
   not fixable without root (auditd, eBPF). Marked `ponytail:` in the code and stated in the README.
 **Lesson**: the first equivalence test (240 s) had no alerts in it and passed trivially: a test
 of "same output" must include output.
-
-## Solved: measurement and alerts (since Phase 8)
 
 ### O29. The neurons the MBONs feed latch or time out; they do not integrate (P9, open)
 **Symptom**: Phase 9 asks to replace the hand-written 20 s evidence average (`cluster.rs`
@@ -700,6 +675,8 @@ Left: a fly that smells the source's name beside the counts (names drowned the c
 or a per-machine allowance in the coordinator, which is a suppression list rather than learning.
 **Lesson**: learning from a mark generalises exactly as far as the odour does. A fly that cannot
 tell machines apart cannot be told that one machine is fine.
+
+## Measured and closed (since Phase 8)
 
 ### O31. Dreams of red's attacks made the flies forget their training (P10, rejected)
 **What was built** (`FLYSOC_DREAMS=<file>`, `cluster.rs` `build`; `python3 tools/red.py dream <train>
@@ -908,6 +885,71 @@ but still names nothing. Rule D does not move either way.
 **Lesson**: a fly that names what others already name, later, adds only noise. The lever O35 points
 at is real for a fly whose signal is a count (identity); the endpoint fly's attack signal is which
 process ran, and that is a name.
+
+### O38. Rule F: a fly naming the same source in a second episode stops red's slow attacks, at a cost in queue precision (P4, adopted)
+**Question**: red's best against today's flies (O13) sprays 6 accounts after a 21-minute scan and
+reaches 0.67 under leads. O13 proposed linking stages in kill-chain order.
+**Diagnosis** (backgrounds 9301-9302, `data/runs/o38/g1_*`, used only for this): the identity fly
+fires only once the spray starts (+1,573 s and +1,553 s), when rule E already catches it, so
+ordering stages gains nothing. During the scan the network fly names the attacker in short
+separate episodes (247, 358, 497 s into one run; 646, 802 s in the other); its benign alarms on
+those backgrounds came as one burst in the first minute.
+**Built**: rule F (`Rule::Persistent`, `Coordinator::episodes`, `persist_s`): rule E, or a
+specialist naming, as its top suspect, an entity it named in an earlier episode (60 s apart,
+`EPISODE_S`) within `persist_s`. One fly is enough, so Lean's `alert_corroborated` does not cover
+it. Test `rule_f_needs_a_second_episode_about_the_same_suspect_within_the_window`.
+**Chosen on eval** (`data/runs/o38/p*`, scorecards; LANL eval_1-2 with calib_wd, synthetic eval):
+
+| eval | rule E | F, 600 s | F, 900 s | F, 1800 s |
+|---|---|---|---|---|
+| LANL incidents caught, no roster | 0 of 3 | 2 of 3, 0 false s | the same | the same |
+| synthetic: median first alert | +75 s | +69 s | +69 s | +62 s |
+| synthetic: look-alikes | 35/50 | 38/50 | 39/50 | 40/50 |
+| synthetic: false alert seconds | 16 | 49 | 49 | 52 |
+
+The window hardly matters; 600 s is the quietest. Against red's 3 best and the baseline on 20 new
+backgrounds (9401-9420, `duel3.py`, all three rules from one run each, `fresh.txt`):
+
+| red's genome | rule D | rule E | rule F |
+|---|---|---|---|
+| #1 spray of 6 accounts | 0.82 | 0.52 | **0.12** |
+| #2 15-minute spray of 15 | 0.89 | 0.73 | **0.10** |
+| #3 spray of 8 | 0.84 | 0.33 | **0.10** |
+| unchanged Phase 3 intrusion | 0.38 | 0.20 | **0.14** |
+| caught, of 80 | 32 | 63 | **80** |
+
+On these backgrounds rule E holds red's #1 to 0.52 and lets #2 reach 0.73; on 9101-9120 it was
+0.67 and 0.44 (O13): with 20 backgrounds, per-genome numbers move by about 0.2.
+**Decision**: rule F became the lead tier (`LEAD`), on the eval sets and red; the queue cost had not
+been measured on eval, only the scorecard.
+**Reported once** (`data/runs/o38/`, `final.sh`; D and E reproduce their published numbers exactly):
+
+| final | rule E | rule F |
+|---|---|---|
+| synthetic: caught, median first alert, within 2 min | 10/10, +75 s, 9 | 10/10, **+40 s**, 9 |
+| synthetic: look-alikes, false alert seconds | 26/50, 2 | 34/50, 2 |
+| synthetic queue, incidents + leads | 66 alerts, 85% | **94 alerts, 65%** (32 about nothing, 1 scanner) |
+| holdout queue | 8 alerts, 100% | 10 alerts, 80% |
+| LANL days 12-14 queue, no roster (rule D alone: 133, 1%, 1 of 6) | | 168 alerts, 10%, **3 of 6** |
+| LANL days 26-29 queue, no roster (rule D alone: 0 alerts) | | 42 alerts, 2%, 1 of 10 |
+
+**What it means**: persistence is the signal red's slow attacks leave, and F catches every replay,
+mostly during the scan. The price is a noisier lead tier: on the synthetic final set a third of the
+leads are about nothing, against one in seven for rule E. On LANL without a roster F names more
+incidents than any earlier fly setup (3 of 6 on days 12-14; the identity roster named 2), but in a
+queue that is 90% false. The LANL final slices have been used before (O20, O21, O23, O24-O26), so
+they are not unseen. Incidents (rule D) are unchanged.
+**Red against F** (`data/runs/red10/`, 6 generations of 8 with `FLYSOC_RULE="cluster F
+E|persistent"`, then `duel3.py` on 9501-9520, `fresh.txt`): best 0.21 on training backgrounds;
+the top 3 dropped the slow scan (2-minute scan, 15 accounts). On new backgrounds rule F holds them
+to 0.15/0.16/0.18 (baseline 0.17), rule E 0.22 each (baseline 0.23), rule D 0.38/0.34/0.32 (0.45);
+80/80 caught under E and F, 72/80 under D. No gap found in 48 genomes; not a proof.
+**Open**: a precision fix would be to raise F's leads only for a
+suspect that is a source (scanner, sprayer), not a busy server; untested.
+**Where**: `cluster.rs` (`Rule::Persistent`, `LEAD`, `Coordinator::second`); `tools/attribution.py`
+labels the lead tier; runs in `data/runs/o38/`.
+**Lesson**: look at what the attack actually does to each fly before building the rule the plan
+names. The planned kill-chain link would have added nothing; one diagnostic run showed what would.
 
 ## Solved: simulation and GPU
 
@@ -1481,6 +1523,21 @@ thing.
 **Lesson**: when re-deriving a result outside the code, match its initial conditions, and check
 against the code's own output before drawing conclusions.
 
+### M9. Two intrusions and ten look-alikes are too few to compare rules (P3)
+**Symptom**: on `cluster_test`, coordinator rule C (all five flies vote) beat the single fly on
+speed and look-alikes. On `cluster_holdout` it lost on both, and the single fly's 0/10 look-alikes
+looked perfect.
+**Cause**: one incident more or less flips the comparison. The single fly's perfect holdout score was
+luck: over 50 look-alikes it alerts on 23 to 29.
+**Fix**: two sets of 5 files with random timings, each with 10 intrusions and 50 look-alikes
+(`gen_intrusion.py`). `cluster_eval_*` is for choosing (it chose rule D), and `cluster_final_*` is
+never used for a choice; the README reports it.
+**Lesson**: size the evaluation to the size of the differences you want to see, and keep the set
+you report separate from the one you choose with. Differences of a few alerts out of 50 are still
+noise.
+
+---
+
 ### M10. "Look-alikes alerted" counted coincidences, not false alarms (P3, P4)
 **Symptom**: the scorecard said rule D alerts on 20 of 50 look-alikes on the final set (E: 24), which
 reads as a false-positive rate near 50%.
@@ -1517,20 +1574,34 @@ flies expect `fail`; fixing it changed nothing measurable (0.6% of human logons 
 **Lesson**: real traffic has a week; calibrate on the kind of day you will watch. The evening miss
 (O15) says the same for the time of day.
 
-### M9. Two intrusions and ten look-alikes are too few to compare rules (P3)
-**Symptom**: on `cluster_test`, coordinator rule C (all five flies vote) beat the single fly on
-speed and look-alikes. On `cluster_holdout` it lost on both, and the single fly's 0/10 look-alikes
-looked perfect.
-**Cause**: one incident more or less flips the comparison. The single fly's perfect holdout score was
-luck: over 50 look-alikes it alerts on 23 to 29.
-**Fix**: two sets of 5 files with random timings, each with 10 intrusions and 50 look-alikes
-(`gen_intrusion.py`). `cluster_eval_*` is for choosing (it chose rule D), and `cluster_final_*` is
-never used for a choice; the README reports it.
-**Lesson**: size the evaluation to the size of the differences you want to see, and keep the set
-you report separate from the one you choose with. Differences of a few alerts out of 50 are still
-noise.
-
----
+### O10. Red's undetected intrusions were lucky backgrounds (P4)
+**Symptom**: in the first red run (8 generations of 8), 19 of 64 candidates were never caught, from
+generation 0 on. Replayed into 3 fresh backgrounds, red's 3 best were caught 11 times out of 12
+(mean progress 0.56-0.65 instead of 1.0).
+**Cause**: every generation scored each candidate on one background. Whether rule D fires depends
+on the single fly crossing its threshold, which background traffic pushes either way, so red was
+selecting lucky backgrounds, not evasions (the winner's curse).
+**Tried**: each candidate scored on 3 fresh backgrounds per generation, ranked by the mean
+(`BACKGROUNDS` in `tools/red.py`; the single-background run is kept in `data/runs/red_1bg/`). Red
+again found intrusions uncaught on all 3. Replayed into 5 backgrounds never used in evolution
+(seeds 8001-8005), its 3 best reached mean progress 0.43, 0.68 and 0.68, against 0.66 for the
+unchanged baseline intrusion. Changing one stage at a time: slow exfiltration 0.65, slow spray 0.42,
+slow scan 0.64. Blue caught 28 of the 35.
+**What it means**: with this blue, when an intrusion is caught depends more on the background
+traffic than on the intrusion's pacing. Red's optimiser cannot beat that noise with 3 samples, and
+no pacing change reliably evades. Blue missing 1 in 5 regardless is the real weakness.
+**Update**: with thresholds calibrated on 14,000 calm seconds (L8), red's #2 and #3 (scan over
+900 s, exfiltration over 1600 s) reach progress 0.94 against both blues on backgrounds 7001-7003:
+caught only late in exfiltration. On the earlier thresholds they reached 0.68.
+**Update 2**: on 20 fresh backgrounds (9001-9020) the picture is clear. With the 60 s history, red
+progress was 0.60, 0.83, 0.83 for red's best three and 0.53 for the baseline (50 of 80 caught);
+with E10, 0.58, 0.79, 0.79 and 0.33 (44 of 80). Red's slow scan is a real evasion (O12): 5 seeds
+(8001-8005) had suggested E10 fixed it (0.84 → 0.52), and that too was luck.
+**Update 3**: red now scores each candidate on 8 backgrounds per generation (`BACKGROUNDS`,
+`PARALLEL` = 8). The noise is no longer what it finds: its winners hold up on unseen backgrounds
+(O13).
+**Lesson**: an optimiser finds the noise in its fitness function. Score on several draws, and
+re-check winners on draws they never saw.
 
 ## Solved: tooling
 
@@ -1573,18 +1644,6 @@ the key holds the binary, so the stale binary found its own stale cache.
 **Lesson**: an experiment whose result equals the old one to the digit has probably not run the new
 code. Print something from the new code path.
 
-### D6. A replay script measured rule D twice and called one of them rule E (P4)
-**Symptom**: replaying O13's genomes against today's flies gave identical numbers for rules D and E
-(0.84 / 0.82 / 0.84 / 0.48, caught 34 of 80 for both), which looked like leads had stopped working.
-**Cause**: the one-off script imported `tools/red.py` and then set `red.RULE`, but
-`first_alert(train, path, rule=RULE)` binds its default when the module is imported, so every
-replay scored rule D. Leads did fire: on backgrounds 9102-9104, where D missed genome #2, E caught
-it at about +360 s.
-**Fix**: the rule comes from `FLYSOC_RULE`, as `red.py` documents, and the script asserts
-`red.RULE` matches the rule it reports. Rule E then gave 0.48 / 0.27 / 0.34 / 0.23, 73 of 80 (O13).
-**Lesson**: two rules giving byte-identical results over 80 replays is a measurement to doubt
-before it is a finding.
-
 ### D5. Nothing pinned the inputs, and the LANL slices could not be rebuilt (P7)
 **Symptom**: the README downloaded the connectome from the `main` branches of two GitHub repos;
 `flywire_annotations` last changed its file on 2026-09-29, so a later clone could silently convert a
@@ -1610,3 +1669,15 @@ changes per process: the same fly log printed "U66@DOM1" in one run and "C17693"
 counts never depended on it. It now takes the suspects in sorted order.
 **Lesson**: a result is reproducible only if its inputs are pinned by hash and the commands that made
 them are in the repo. Recovering them from logs worked this time, by luck.
+
+### D6. A replay script measured rule D twice and called one of them rule E (P4)
+**Symptom**: replaying O13's genomes against today's flies gave identical numbers for rules D and E
+(0.84 / 0.82 / 0.84 / 0.48, caught 34 of 80 for both), which looked like leads had stopped working.
+**Cause**: the one-off script imported `tools/red.py` and then set `red.RULE`, but
+`first_alert(train, path, rule=RULE)` binds its default when the module is imported, so every
+replay scored rule D. Leads did fire: on backgrounds 9102-9104, where D missed genome #2, E caught
+it at about +360 s.
+**Fix**: the rule comes from `FLYSOC_RULE`, as `red.py` documents, and the script asserts
+`red.RULE` matches the rule it reports. Rule E then gave 0.48 / 0.27 / 0.34 / 0.23, 73 of 80 (O13).
+**Lesson**: two rules giving byte-identical results over 80 replays is a measurement to doubt
+before it is a finding.
