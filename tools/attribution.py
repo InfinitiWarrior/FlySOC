@@ -31,7 +31,7 @@ def episodes(path):
 
 
 def main(pairs):
-    for tiers, name in (({"incident"}, "incidents (rule D)"), ({"incident", "lead"}, "incidents + leads (rule F since O38, E before)")):
+    for tiers, name in (({"incident"}, "incidents (rule D)"), ({"incident", "lead"}, "incidents + leads (rule G since O39, F in O38, E before)")):
         queue, caught, intrusions, delays = Counter(), set(), 0, []
         for data, alerts in pairs:
             ep = episodes(data)

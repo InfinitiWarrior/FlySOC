@@ -6,7 +6,8 @@
     uv run tools/baselines.py <train.jsonl> <calib.jsonl> <events.jsonl> <alarms.tsv>
     python3 tools/lanl_score.py <events.jsonl> <alarms.tsv>
 
-Writes every alarmed second as "second, detector, suspects" (the FLYSOC_FLY_LOG format). Each
+Writes every alarmed second as "second, detector, suspects, at <score/threshold>x its threshold"
+(the FLYSOC_FLY_LOG format; the ratio lets tools/fatigue.py raise the threshold afterwards). Each
 detector's threshold is the flies' rule: the CALM_QUANTILE of its per-second score over the benign
 calibration file. Detectors:
 
@@ -133,7 +134,7 @@ def main():
     for n in COUNTS:
         thr = threshold([cal[n].get(s, (0,))[0] for s in range(cal_secs)])
         print(f"{n:>20}: alarm above {thr}", file=sys.stderr)
-        lines += [(s, n, sus) for s, (sc, sus) in ev[n].items() if sc > thr]
+        lines += [(s, n, sus, sc / max(thr, 1e-9)) for s, (sc, sus) in ev[n].items() if sc > thr]
 
     tk, tx = features(minute_rows(train))
     forest = IsolationForest(n_estimators=200, random_state=0).fit(tx)
@@ -143,11 +144,11 @@ def main():
     print(f"{'iforest':>20}: alarm above {thr:.3f} (fitted on {len(tk)} source-minutes)", file=sys.stderr)
     for m, (sc, sus) in per_minute_max(ek, -forest.score_samples(ex)).items():
         if sc > thr:
-            lines += [(m * 60 + k, "iforest", sus) for k in range(60)]
+            lines += [(m * 60 + k, "iforest", sus, sc / thr if thr > 0 else 1e9) for k in range(60)]
 
     with open(out, "w") as f:
-        for s, n, sus in sorted(lines):
-            f.write(f"{s}\t{n}\t{','.join(sus)}\n")
+        for s, n, sus, x in sorted(lines):
+            f.write(f"{s}\t{n}\t{','.join(sus)}\tat {x:.3f}x its threshold\n")
 
 
 if __name__ == "__main__":

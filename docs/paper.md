@@ -171,7 +171,12 @@ a slow stage does to a fly. On 20 new backgrounds red's best then reach 0.10-0.1
 replays are caught. The cost: on the final set the lead queue falls from 85% to 65% precision
 (O38). Red then evolved against rule F for 6 generations and found nothing better than a plain fast
 intrusion: on 20 new backgrounds its best reach 0.15-0.18, the unchanged intrusion 0.17, and all
-80 replays are caught. One search of 48 genomes is not a proof that no gap is left.
+80 replays are caught. One search of 48 genomes is not a proof that no gap is left. Most of F's
+extra queue entries had no new evidence behind them: a fly naming the same source with the same
+count again, as the attacker's ordinary traffic does after its intrusion ends. Rule G (O39) asks for
+a count higher than the previous episode's. It holds red as F did (red's best 0.11-0.12, all 80
+replays caught) and brings the final lead queue back to 85% precision (67 alerts), first alert at
++44 s. Red has not yet evolved against G.
 
 The synthetic data comes from our own generator. Flies and baselines alike see its assumptions,
 and the flies' advantage there says little about real networks. LANL says more.
@@ -240,8 +245,8 @@ following about the encoding, learning and coordinator as coded (README "Lean 4"
   that harmless traffic lit.
 - **Encoding.** History buckets are monotone, and codes overlap by exactly $\max(0, 4 - |b - b'|)$.
 - **Coordinator.** Every incident is also an alert. Under rules D and E no fly can raise an
-  incident or a lead alone; rule F's persistent leads (O38) come from one fly by design and are
-  outside this theorem. The fan-out gate only removes alerts. The simpler rule B has a
+  incident or a lead alone; persistent leads (rules F and G, O38, O39) come from one fly by design
+  and are outside this theorem. The fan-out gate only removes alerts. The simpler rule B has a
   counterexample.
 
 The proofs use real numbers where the code uses `f32`, and they bound the MBON's synaptic drive,
@@ -309,7 +314,7 @@ Each is logged with numbers in docs/ISSUES.md:
 `flysoc live` trains on a recording of a network's own normal traffic. It then reads events from
 stdin as they happen, with adapters for Zeek, Sysmon/Windows event logs and a single Linux machine
 (`tools/live.py`), and learns from analyst marks typed into a file. Fed the holdout through stdin it
-prints `cluster`'s alerts byte for byte (449 with rule F's leads). Replayed at real speed it keeps up and takes a mark
+prints `cluster`'s alerts byte for byte (447 with rule G's leads). Replayed at real speed it keeps up and takes a mark
 within a second. A week on a live network is open (O36).
 
 ## 9. Threats to validity

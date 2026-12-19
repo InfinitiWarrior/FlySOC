@@ -903,11 +903,12 @@ it. Test `rule_f_needs_a_second_episode_about_the_same_suspect_within_the_window
 | eval | rule E | F, 600 s | F, 900 s | F, 1800 s |
 |---|---|---|---|---|
 | LANL incidents caught, no roster | 0 of 3 | 2 of 3, 0 false s | the same | the same |
-| synthetic: median first alert | +75 s | +69 s | +69 s | +62 s |
+| synthetic: median first alert | +72 s | +66 s | +66 s | +54 s |
 | synthetic: look-alikes | 35/50 | 38/50 | 39/50 | 40/50 |
 | synthetic: false alert seconds | 16 | 49 | 49 | 52 |
 
-The window hardly matters; 600 s is the quietest. Against red's 3 best and the baseline on 20 new
+The window hardly matters; 600 s is the quietest. (Medians corrected in O39: this row first read
++75, +69, +69, +62 s, with rule E's final median in its eval column and a miscount for F.) Against red's 3 best and the baseline on 20 new
 backgrounds (9401-9420, `duel3.py`, all three rules from one run each, `fresh.txt`):
 
 | red's genome | rule D | rule E | rule F |
@@ -921,7 +922,8 @@ backgrounds (9401-9420, `duel3.py`, all three rules from one run each, `fresh.tx
 On these backgrounds rule E holds red's #1 to 0.52 and lets #2 reach 0.73; on 9101-9120 it was
 0.67 and 0.44 (O13): with 20 backgrounds, per-genome numbers move by about 0.2.
 **Decision**: rule F became the lead tier (`LEAD`), on the eval sets and red; the queue cost had not
-been measured on eval, only the scorecard.
+been measured on eval, only the scorecard. (O39 scored it there: 96 alerts at 67%, E's 71 at 86%.
+The cost was visible on eval; it was not looked at.)
 **Reported once** (`data/runs/o38/`, `final.sh`; D and E reproduce their published numbers exactly):
 
 | final | rule E | rule F |
@@ -944,12 +946,140 @@ E|persistent"`, then `duel3.py` on 9501-9520, `fresh.txt`): best 0.21 on trainin
 the top 3 dropped the slow scan (2-minute scan, 15 accounts). On new backgrounds rule F holds them
 to 0.15/0.16/0.18 (baseline 0.17), rule E 0.22 each (baseline 0.23), rule D 0.38/0.34/0.32 (0.45);
 80/80 caught under E and F, 72/80 under D. No gap found in 48 genomes; not a proof.
-**Open**: a precision fix would be to raise F's leads only for a
-suspect that is a source (scanner, sprayer), not a busy server; untested.
+**Precision**: fixed by O39 (rule G). The fix named here before, F's leads only for a source and
+not a busy server, would have changed nothing: F names a fly's first suspect, always the source or
+host.
 **Where**: `cluster.rs` (`Rule::Persistent`, `LEAD`, `Coordinator::second`); `tools/attribution.py`
 labels the lead tier; runs in `data/runs/o38/`.
 **Lesson**: look at what the attack actually does to each fly before building the rule the plan
 names. The planned kill-chain link would have added nothing; one diagnostic run showed what would.
+
+### O39. Rule G: a persistent lead needs a rising count; F's queue precision back, red still held (P4, adopted)
+
+**Symptom**: rule F (O38) cost the synthetic final lead queue 85% → 65% precision. Scored on the
+eval set (`data/runs/o39/leadF_*`; O38's eval JSON had been written with LEAD = E, so it is E's queue):
+F 96 alerts, 64 about an intrusion (67%); E 71 at 86%; rule D 44 at 91%.
+**Cause**: of F's 28 eval queue entries about nothing, about 17 are the DNS fly on hosts that look
+up 30 names under one domain, and about 8 name the real attacker 100-450 s after its intrusion
+ended (`nothing.py`). Its ordinary traffic still carries the 15-minute count of the scan or spray,
+so the fly fires again, but the count does not grow. Red's slow stages add ports or accounts
+between episodes. (The fix O38 named, sources only, would have done nothing: F already names the
+first suspect, the source or host; the two eval leads naming a server came from rule E.)
+**Fix**: rule G (`Rule::Escalating`, "G E|escalating"): F, only if the highest count behind the
+suspect in this episode is above the previous episode's. The coordinator now gets each fly's count
+instead of a fan-out flag (`count`, the gate is `count >= 2` as before), and keeps each episode's
+highest count. Test `rules_f_and_g_need_a_second_episode_about_the_same_suspect_within_the_window`.
+Scorecards of D, E and F reproduce O38's exactly.
+**Chosen on eval** (`run.sh`, synthetic eval 21-25, LANL eval 1-2 with calib_wd):
+
+| eval | rule E | rule F | rule G |
+|---|---|---|---|
+| synthetic queue, incidents + leads | 71 alerts, 86% | 96 alerts, 67% | **73 alerts, 85%** |
+| synthetic: median first alert, look-alikes, false s | +72 s, 35/50, 16 | +66 s, 38/50, 49 | +72 s, 35/50, 16 |
+| LANL queue, no roster | 0 alerts, 0 of 3 | 12 alerts, 100%, 2 of 3 | **5 alerts, 100%, 2 of 3** |
+
+and on red's best 3 plus the baseline on new backgrounds (`duel4.py`, `fresh.txt`):
+
+| replays | D | E | F | G |
+|---|---|---|---|---|
+| red9 (slow, against E), 9601-9620 | 0.84 / 0.83 / 0.79, base 0.40 | 0.51 / 0.51 / 0.32, 0.21 | 0.09 / 0.11 / 0.11, 0.14 | **0.12 / 0.11 / 0.12, 0.14** |
+| caught, of 80 | 37 | 71 | 80 | **80** |
+| red10 (against F), 9621-9640 | 0.40 / 0.52 / 0.40, 0.32 | 0.20 / 0.22 / 0.20, 0.20 | 0.14 / 0.17 / 0.12, 0.19 | **0.14 / 0.17 / 0.12, 0.19** |
+| caught, of 80 | 64 | 80 | 80 | **80** |
+
+**Decision**: G became the lead tier, before any final set was run.
+**Reported once** (`final.sh`; D, E and F reproduce O38's numbers):
+
+| final | rule E | rule F | rule G |
+|---|---|---|---|
+| synthetic: caught, median first alert, within 2 min | 10/10, +75 s, 9 | 10/10, +40 s, 9 | 10/10, **+44 s**, 9 |
+| synthetic: look-alikes, false alert seconds | 26/50, 2 | 34/50, 2 | 29/50, 2 |
+| synthetic queue, incidents + leads | 66 alerts, 85% | 94 alerts, 65% | **67 alerts, 85%** (9 about nothing, 1 scanner) |
+| holdout queue | 8 alerts, 100% | 10 alerts, 80% | 8 alerts, 100% |
+| LANL days 12-14 queue, no roster (D: 133, 1%, 1 of 6) | | 168 alerts, 10%, 3 of 6 | 148 alerts, 4%, 3 of 6 |
+| LANL days 26-29 queue, no roster (D: 0 alerts) | | 42 alerts, 2%, 1 of 10 | 19 alerts, 0%, 0 of 10 |
+
+Holdout through `flysoc live`: 447 alerts, byte-identical to `cluster` (449 under F).
+**What it means**: on synthetic data G keeps nearly all of F's speed (+44 s against +40 s) at E's
+queue precision. On LANL it is mixed: the same 3 of 6 incidents named on days 12-14 with 20 fewer
+alerts, but 10 fewer of them about the red team (6 against 16), and days 26-29 lose F's one
+incident (0 of 10) while the false entries halve (19 against 41). Those slices were used before
+(O20-O26), so they are not unseen.
+**Open**: red has not evolved against G. A slow attack that keeps its count flat between episodes
+(the same ports again) would pass G as an echo, but then it learns nothing new.
+**Where**: `cluster.rs` (`Rule::Escalating`, `LEAD`, `Coordinator::second`, `count`);
+`tools/attribution.py` labels the lead tier; runs in `data/runs/o39/`.
+**Lesson**: score every tier the analyst sees on the eval set before choosing, not only the
+scorecard. F's queue cost was there on eval; O38 never computed it.
+
+### O40. Alert fatigue: false cases per 8-hour shift, with recall (P8, open)
+
+**Symptom**: on LANL the queue holds about 5 false entries an hour (12 an hour on days 12-14,
+34 an hour on the slice `final_3` alone, 1.2 on days 26-29), and most of what it holds is false.
+**Budget**: at most 1 false case per 8-hour shift, never reported without recall.
+**Definitions** (`tools/fatigue.py`, written before any result): a *case* is alerts linked the
+coordinator's way (an alert joins the first open case, last alert at most 600 s ago, that holds
+anything it names); a case is *true* if any of its alerts is about an intrusion (its entity takes part
+in it, from the intrusion's first event to 60 s after its last), else *false*. *Recall* is the
+intrusions with at least one alert about them. A *shift* is 8 hours of telemetry. Scored for
+incidents (rule D), leads (rule G) and both together, per fly and against plain counts
+(`tools/baselines.py`) and the relationship detector; 95% intervals are exact Poisson (Garwood).
+Recall at the budget: the lowest threshold scale (`FLYSOC_THRESHOLD_SCALE`, an evaluation knob,
+default 1; for single detectors applied afterwards from each alarm's strength) at which the eval
+set has at most 1 false case per shift. The scorer reproduces the coordinator's case ids exactly
+on 12 files (rule G's synthetic eval and LANL final runs of O39).
+**LANL attack scoring**: LANL labels logons only, so the endpoint and DNS flies cannot be scored
+for attacks there; their alarm volume is reported, not their recall. Rules D and G are scored with
+all flies and without those two (`FLYSOC_ROSTER=network,identity,single fly`).
+**Removal rule** (for the ablation that follows, written before it): a component (fly, rule, tier)
+goes if a simpler one (fewer flies, a plain count, the relationship detector) catches the same eval
+incidents with no more false cases per shift.
+**Pre-registered final days, false cases only**: every LANL day with red-team events (1, 2, 5-9,
+12-15, 20-22, 26-29) has been used for training, calibration, eval or final, so no unseen day can
+measure recall; OpTC stays for one blind run at the end (O34). Days 10, 11, 17, 18, 19, 23, 24,
+25, 30, 31, 32, 33, 34 and 35 (all four sources; flows end on day 36.2; no red-team event on any)
+have never been played to a fly. Earlier touches: days 10 and 11 had their logon rate counted
+(M11, weekends), days 17-19 gave the relationship detector's lines a try (O25), and the
+relationship detector has run over all 58 days (O26, O32), so for it no day is unseen. Each day is
+scored whole, 3 shifts, weekdays and weekends apart (weekends: 10, 11, 17, 18, 24, 25, 31, 32, by M11's 7-day pattern, to be checked when the days are cut).
+**Results, step 1** (eval sets, all slices; `data/runs/o40/table.md`). Synthetic eval is 5 files,
+0.42 shifts, 10 intrusions. LANL eval is `eval_1`-`eval_6`, 3.00 shifts, 9 incidents. Rules ran at
+threshold scales 1, 1.5, 2, 3, 5 and 8. Single detectors were scaled afterwards, by 1.08 per step.
+
+| detector | synthetic false cases per shift (95%) | synthetic recall (at budget) | LANL false cases per shift (95%) | LANL recall (at budget) |
+|---|---|---|---|---|
+| rule D (incidents) | 0.0 (0.0-8.9), 0 of 7 | 10/10 (10/10) | 0.0 (0.0-1.2), 0 cases | 0/9 |
+| rule G (leads) | 4.8 (0.6-17.3), 2 of 11 | 10/10 (10/10 at x1.5) | 4.3 (2.3-7.4), 13 of 17 | 2/9 (2/9 at x1.5) |
+| D + G | 0.0 (0.0-8.9), 0 of 7 | 10/10 | 4.3 (2.3-7.4) | 2/9 |
+| D + G without endpoint, DNS | - | - | 0.0 (0.0-1.2), 0 of 4 | 2/9 (2/9) |
+| endpoint fly | 141.6, 59 of 62 | 2/10 (0/10) | 215.3 (199.0-232.6), 646 cases | volume only |
+| identity fly | 2.4 (0.1-13.4) | 10/10 (10/10) | 3.3 (1.6-6.1) | 2/9 (1/9) |
+| plain count: failed users | 0.0 (0.0-8.9) | 10/10 (10/10) | 1.7 (0.5-3.9) | 3/9 (1/9) |
+| plain count: processes | 0.0 (0.0-8.9), 0 of 20 | 10/10 (10/10) | 14.3 (10.4-19.3) | 0/9 (0/9) |
+| relationship detector (dev here) | - | - | 30.7 (24.7-37.6), 92 of 105 | 7/9 (no knob) |
+
+What the results say:
+
+- **LANL false cases come from the endpoint fly.** With all flies, all 13 of rule G's false LANL
+  cases involve it. Without the endpoint and DNS flies, G catches the same 2 incidents (eval_1
+  @12982, eval_2 @475) with 0 false cases.
+- **The network and single flies never fire on the LANL eval slices** at the `calib_wd`
+  thresholds. The binary's own scorecard agrees, so rule D has no LANL cases.
+- **Synthetic eval cannot show that the budget is met.** With 0.42 shifts, 0 false cases still
+  allows up to 8.9 per shift (95%). On LANL, 0 allows up to 1.2.
+- **Plain counts match the rules on synthetic eval.** Failed users, users and processes catch
+  10/10 with 0 false cases, as rule D does. On synthetic, the processes count also has 0 false
+  entries, against rule D's 9.6.
+- **The relationship detector has the best LANL recall**, 7/9, but at 31 false cases per shift.
+  Its rules were chosen on these slices.
+
+**Caveats**:
+- Synthetic cases merge through the 5 shared servers, so the false-entries column is also given.
+- Single-detector strengths after the fact come from 0.1-rounded fly-log values.
+- No model has changed yet.
+
+**Where**: `tools/fatigue.py`, `FLYSOC_THRESHOLD_SCALE` in `Coordinator::new`, the strength
+column of `tools/baselines.py`; runs in `data/runs/o40/` (`run.sh`, `table.py`, `table.md`).
 
 ## Solved: simulation and GPU
 

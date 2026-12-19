@@ -30,9 +30,10 @@ data set, are in [Real data](#real-data-lanl).
   red-team campaign. A blind test on DARPA OpTC is being downloaded (O34).
 - **Red vs blue is open.** An evolutionary attacker keeps finding gaps; its latest, a spray of only
   6 accounts after a 21-minute scan, got 0.67 of the way through the kill chain against leads.
-  Blue's answer, persistent leads (rule F, O38), catches all 80 replays of red's best, but a third of
-  the lead queue is then about nothing. Evolving against rule F, red found nothing better than its
-  plain fast intrusion (0.18 at best, all 80 caught).
+  Blue's answer, persistent leads (O38), catches all 80 replays of red's best. Since O39 a
+  persistent lead needs a rising count, which keeps that and brings the lead queue back from 65% to
+  85% precision. Evolving against persistent leads, red found nothing better than its plain fast
+  intrusion (0.18 at best, all 80 caught).
 - Lean 4 proves the learning stays bounded and that no single fly can raise an incident. The most
   interesting guarantee covers almost nothing in practice, and a right alarm takes the same path
   through the network as a wrong one.
@@ -53,11 +54,12 @@ data set, are in [Real data](#real-data-lanl).
 4. **Cluster.** Four specialist flies (network, identity, endpoint, DNS) and one generalist run
    side by side in one simulation. A coordinator raises an incident when the generalist and a
    specialist agree about the same entity, and a lower-tier lead when a specialist is far above
-   its threshold and another fly agrees, or names the same source in a second alarm episode.
+   its threshold and another fly agrees, or names the same source in a second alarm episode with a
+   higher count than the first.
 5. **Red vs blue.** Red is an evolutionary attacker (`tools/red.py`). It varies the intrusion's
    pacing and size, within limits that keep every stage a real ATT&CK technique, and plays each
    candidate against the real cluster on fresh background traffic. What it finds becomes blue's
-   next fix: so far a 15-minute memory (E10), a second alert tier (O12) and persistent leads (O38).
+   next fix: so far a 15-minute memory (E10), a second alert tier (O12) and persistent leads (O38, O39).
 
 ## Status
 
@@ -83,10 +85,13 @@ data set, are in [Real data](#real-data-lanl).
   red's best reach 0.10-0.12 and all 80 replays are caught, but the synthetic final lead queue falls
   from 85% to 65% precision. Red evolved against rule F (6 generations of 8) and went back to a fast
   intrusion: its best reach 0.15-0.18 on 20 new backgrounds, the baseline 0.17, all 80 caught.
+  Most of F's extra queue entries had no new evidence behind them (the same count again), so rule G,
+  the lead tier since O39, asks for a count higher than the previous episode's. It holds red as F
+  did (0.11-0.12, all 80 caught), and the final lead queue is back to 85% (67 alerts).
 - Phase 5, in progress: Lean 4 proofs, checked with no `sorry`, of the encoding, the learning rule
   and the coordinator: weights stay in $(0, w^0]$ over any training run (in $(0, c\,w^0]$ with
   timing-rule dreams, O33), and no single fly can raise an incident or a rule E lead
-  ([Lean 4](#lean-4-what-is-proved-phase-5)); rule F's persistent leads (O38) come from one fly by
+  ([Lean 4](#lean-4-what-is-proved-phase-5)); persistent leads (rules F and G, O38, O39) come from one fly by
   design and are not covered. About every trained
   fly: training can only quiet an odour through Kenyon cells that harmless traffic also lit, so an
   odour made of cells it never lit drives the trained fly exactly as hard as the untrained one.
@@ -163,7 +168,7 @@ data set, are in [Real data](#real-data-lanl).
 - Phase 12, built, not yet run for a week: `flysoc live` plays events from stdin as they arrive and
   learns from analyst marks typed into a file; `tools/live.py` turns Zeek, Sysmon/Windows and this
   Linux machine's logs into events ([Phase 12](#phase-12-live-mode)). Fed the holdout through stdin,
-  it prints the same alerts as `cluster`, byte for byte (447, and 449 with rule F's leads); at real
+  it prints the same alerts as `cluster`, byte for byte (447 with rule G's leads, 449 with rule F's); at real
   speed it keeps up and takes a mark within a second. The week on a live network is O36, open.
 - Phase 14, first draft: [docs/paper.md](docs/paper.md) collects the method, the held-out results
   against the baselines, the Lean proofs and what they cover, and the negative results. Every number
@@ -245,7 +250,7 @@ days, keeping what attacks taught, the floor falling with frequency, attack wind
 counts not counted as harmless sightings, flies counting independently), the sharded readout (one threshold for busy
 and quiet shards, bursts standing out), explanations (every count's sentence and technique, no
 claim without fan-out, reasons carried through, the four verdicts of a counterfactual replay and
-which events involve a suspect), the fan-out vote, rule F's persistence (a second episode, within the window), the logon-relationship detector (quiet known
+which events involve a suspect), the fan-out vote, rules F's and G's persistence (a second episode, within the window, with a higher count for G), the logon-relationship detector (quiet known
 logons, two signals, the lasting watchlist, warm-up, each source's own peak; AP and AUC by hand; OpTC's clock and flow deduplication), analyst marks (no marks
 equals plain play, a mark teaches only the marked fly), the alarm path's credit (proportional and conserved), and two GPU tests (skipped without `data/fly.bin`). An ignored probe, `memory`, measures how
 long the neurons downstream of the MBONs keep firing (O29).
@@ -262,7 +267,7 @@ lateral horn local neurons (LHLN). Training takes a few seconds and is not saved
 
 `cluster <labelled> <events>` trains the four specialists and the single fly, then prints one JSON
 alert per alerted second to stdout, with its tier (`"kind":"incident"` by rule D, or `"lead"` by
-rule F where D is silent; rule E before O38), its case (`"case"`, see below), confidence, the flies that agree and
+rule G where D is silent; rule F in O38, E before), its case (`"case"`, see below), confidence, the flies that agree and
 everything they name with the entity (`"named"`), why each firing fly fired (`"why"`) and the ATT&CK
 techniques that is consistent with (`"attack"`, see [Phase 11](#phase-11-explaining-alerts)), and a scorecard
 for every fly and the cluster to stderr. The trained cluster is cached in `data/cache/`, keyed on the
@@ -531,15 +536,17 @@ E_t = E_{t-1} + \frac{m_t - E_{t-1}}{20}, \qquad
 ```
 
 where $Q_q$ of $N$ sorted values is the one at index $\mathrm{round}\bigl((N-1)\,q\bigr)$, and
-$c_t$ is the history count behind the fly's suspects (`fan_out`, O18): a fly whose suspects show no
+$c_t$ is the history count behind the fly's suspects (`count`, O18): a fly whose suspects show no
 fan-out does not fire, though its evidence keeps accumulating.
 With $|C| \approx 14{,}000$, about 70 calm seconds lie above $\theta$ (L8). Rule D raises an
 incident about entity $e$ when the single fly fires now naming $e$, and some specialist fired
 within $300$ s naming $e$ too. Rule E's lead is a specialist at least $\kappa = 1.5$ times over
-its threshold that any other fly agrees with; rule F's (the lead tier since O38) is that, or a
+its threshold that any other fly agrees with; rule F's (O38) is that, or a
 specialist naming its top suspect $S^f_t[1]$ in a second episode. Split the seconds in which $f$
 fired with $e$ as top suspect into runs at gaps of 60 s or more; $p_t(f, e)$ is the start of the
-run before the current one. Leads count only where no incident fires:
+run before the current one, $h_t(f, e)$ the highest $c$ in the current run so far and $h^-_t(f, e)$
+the highest in the run before. Rule G's (the lead tier since O39) also needs the count to have
+risen. Leads count only where no incident fires:
 
 ```math
 \begin{aligned}
@@ -548,7 +555,9 @@ run before the current one. Leads count only where no incident fires:
 \text{incident}_t(e) &\iff \text{agree}_t(\text{single}, e)\\
 \text{lead}^{E}_t(e) &\iff \exists f \in \text{specialists} : E^{f}_t \ge \kappa\,\theta_f \;\wedge\; \text{agree}_t(f, e)\\
 \text{lead}^{F}_t(e) &\iff \text{lead}^{E}_t(e) \;\vee\; \exists f \in \text{specialists} :
-\text{fire}^{f}_t \wedge e = S^{f}_t[1] \wedge t - p_t(f, e) \le 600
+\text{fire}^{f}_t \wedge e = S^{f}_t[1] \wedge t - p_t(f, e) \le 600\\
+\text{lead}^{G}_t(e) &\iff \text{lead}^{E}_t(e) \;\vee\; \exists f \in \text{specialists} :
+\text{fire}^{f}_t \wedge e = S^{f}_t[1] \wedge t - p_t(f, e) \le 600 \wedge h_t(f, e) > h^-_t(f, e)
 \end{aligned}
 ```
 
@@ -1170,9 +1179,12 @@ within 300 s to agree about the same entity, except where noted:
   specialist agrees with it.
 - **E D or strong pair** (leads, where D is silent, until O38): D, or a specialist whose evidence is at least
   1.5x its threshold fires and another fly agrees with it (O12).
-- **F E or persistent** (leads since O38): E, or a specialist naming, as its top suspect, an entity
+- **F E or persistent** (leads in O38): E, or a specialist naming, as its top suspect, an entity
   it named in an earlier alarm episode (60 s or more apart) within the last 600 s. Red's slow
   stages fire a fly briefly, again and again, about the same attacker.
+- **G E or escalating** (leads since O39): F, only if the count behind the suspect is higher than in
+  that earlier episode. A slow stage adds ports or accounts between episodes; an attacker's ordinary
+  traffic after its intrusion, still carrying the 15-minute count, does not.
 
 **Evaluation.** One file of 2 intrusions and 10 look-alikes turned out far too small: the rule that
 won on `cluster_test` lost on `cluster_holdout`. So there are two sets of 5 files with random timings,
@@ -1195,7 +1207,8 @@ Look-alikes are benign activity, so alerting on one is a false positive: lower i
 | C all vote | 10/10 | +75 s | 33/50 | 12/2549 |
 | **D confirmed** (incidents) | **10/10** | +89 s | **20/50** | 2/2549 |
 | E D or strong pair (incidents + leads before O38) | **10/10** | +75 s | 26/50 | 2/2549 |
-| **F E or persistent** (incidents + leads, O38) | **10/10** | **+40 s** | 34/50 | 2/2549 |
+| F E or persistent (incidents + leads, O38) | **10/10** | **+40 s** | 34/50 | 2/2549 |
+| **G E or escalating** (incidents + leads, O39) | **10/10** | +44 s | 29/50 | 2/2549 |
 
 The medians hide that first alerts come in two groups. Each intrusion is caught either during the
 scan (+47 to +114 s for D here) or only when exfiltration starts (about +625 s). Rule D catches 8 of
@@ -1218,9 +1231,10 @@ eval slices or against red.)
 false alarms (21/50, 2 s): the team's confirmation still does not clearly pay (O1). B and C are the
 fastest rules but alert on 30-33 look-alikes and 4-12 plain seconds. Leads (E) catch 9 of 10
 intrusions within 2 minutes for 6 more look-alike alerts and no more plain seconds (12 more
-look-alikes on the eval set), which is why they are a separate, lower tier rather than incidents. Since O38 the lead tier is F:
-first alerts at +40 s and every red replay caught, for 8 more look-alikes than E and a lead queue
-of 65% instead of 85%. The network fly alone sees every scan within a minute,
+look-alikes on the eval set), which is why they are a separate, lower tier rather than incidents. O38's
+rule F alerted first at +40 s and caught every red replay, for 8 more look-alikes than E and a lead
+queue of 65% instead of 85%. Since O39 the lead tier is G: +44 s, every red replay caught, 3 more
+look-alikes than E and the queue at 85%. The network fly alone sees every scan within a minute,
 but alarms for 253 seconds. With 50 look-alikes, differences of a few alerts are within noise.
 
 **Precision: what lands in the queue.** "Look-alikes alerted" above counts an episode when *any*
@@ -1231,11 +1245,13 @@ queue entry, attributed to an intrusion if the entity takes part in one at that 
 
 | alert queue | eval set | final set | final: first alert naming an intrusion host |
 |---|---|---|---|
-| D, incidents | 43 alerts, 93% about an intrusion | 45 alerts, **87%** (1 scanner, 5 about nothing) | +102 s |
-| E, incidents + leads (before O38) | 65 alerts, 91% | 66 alerts, 85% (1 scanner, 9 about nothing) | +96 s |
-| F, incidents + leads (O38) | not scored | 94 alerts, **65%** (1 scanner, 32 about nothing) | +90 s |
+| D, incidents | 44 alerts, 91% about an intrusion | 45 alerts, **87%** (1 scanner, 5 about nothing) | +102 s |
+| E, incidents + leads (before O38) | 71 alerts, 86% | 66 alerts, 85% (1 scanner, 9 about nothing) | +96 s |
+| F, incidents + leads (O38) | 96 alerts, 67% | 94 alerts, 65% (1 scanner, 32 about nothing) | +90 s |
+| **G, incidents + leads (O39)** | 73 alerts, 85% | 67 alerts, **85%** (1 scanner, 9 about nothing) | +90 s |
 
-Holdout: every alert (6 for D, 8 for E) is about one of its 2 intrusions; F 10 alerts, 8 (80%). Before O20 the final
+The eval column was rescored on today's flies in O39 (before: D 43 at 93%, E 65 at 91%). Holdout:
+every alert (6 for D, 8 for E and G) is about one of its 2 intrusions; F 10 alerts, 8 (80%). Before O20 the final
 queues were 84% and 82%. Since Phase 11 a fly
 votes only with fan-out behind its suspects (O18); before that the final set had 48 alerts at 75%
 (+96 s) and 72 at 75% (+89 s), eval 66 at 89% for E. (Before Phase 9: eval 44 and 55 alerts, 91%;
@@ -1446,6 +1462,21 @@ What happened, round by round:
 
     Six generations found no gap in rule F: red's best is no better than the plain intrusion. That
     is one search of 48 genomes, not a proof; a longer run or new genome dimensions might.
+12. **Persistent leads without echoes (O39).** Scored on the eval set, F's queue was 67% precise
+    (E's 86%): most of its extra entries were the DNS fly on hosts with the same 30 names under one
+    domain, and the attacker named again minutes after its intrusion ended, both with no new count.
+    Rule G asks for a count higher than the previous episode's and became the lead tier, chosen on
+    eval and on these replays (new backgrounds for each, `data/runs/o39/fresh.txt`):
+
+    | replays | rule D | rule E | rule F | **rule G** |
+    |---|---|---|---|---|
+    | red9's best 3 (slow, against E), 9601-9620 | 0.84 / 0.83 / 0.79 | 0.51 / 0.51 / 0.32 | 0.09 / 0.11 / 0.11 | **0.12 / 0.11 / 0.12** |
+    | unchanged Phase 3 intrusion | 0.40 | 0.21 | 0.14 | **0.14** |
+    | caught, of 80 | 37 | 71 | 80 | **80** |
+    | red10's best 3 (against F), 9621-9640 | 0.40 / 0.52 / 0.40 | 0.20 / 0.22 / 0.20 | 0.14 / 0.17 / 0.12 | **0.14 / 0.17 / 0.12** |
+    | caught, of 80 | 64 | 80 | 80 | **80** |
+
+    Red has not evolved against rule G.
 
 ![Red vs blue on 20 fresh backgrounds](docs/red_vs_blue.png)
 
@@ -1954,7 +1985,7 @@ seconds for this, echoes each mark to stdout, and keeps the learned weights in `
 a restart loads.
 
 Checked (`data/runs/p12/`):
-- **Same alerts as `cluster`.** The holdout piped through stdin gives `cluster`'s 447 alerts (449 since O38's rule F, rechecked) byte for
+- **Same alerts as `cluster`.** The holdout piped through stdin gives `cluster`'s 447 alerts (449 with O38's rule F; 447 again with O39's rule G, rechecked) byte for
   byte, so the streaming code adds nothing and drops nothing.
 - **Real speed.** The holdout's first 700 s replayed at real speed (`tools/pace.py`, events at their own
   times) gives `cluster`'s 48 alerts (measured before O38); a scripted analyst marked the first (652 s, the identity fly)

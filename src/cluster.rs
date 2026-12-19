@@ -257,6 +257,10 @@ pub enum Rule {
     /// 1800 gave the same on the eval set): a slow stage fires a fly
     /// briefly, again and again, about the same attacker (ISSUES O38).
     Persistent,
+    /// `Persistent`, only if the count behind the suspect has grown past the previous episode's: a
+    /// slow stage adds ports or accounts between episodes, while an attacker's ordinary traffic
+    /// after its intrusion still carries the 15-minute count and only echoes it (ISSUES O39).
+    Escalating,
 }
 
 /// Alarm seconds this far apart are separate episodes.
@@ -267,22 +271,24 @@ const EPISODE_S: usize = 60;
 /// false-alarm seconds on the eval set (ISSUES O12).
 const STRONG: f64 = 1.5;
 
-pub const RULES: [(Rule, &str); 6] = [
+pub const RULES: [(Rule, &str); 7] = [
     (Rule::Team, "A team"),
     (Rule::TeamOrSingle, "B team|single"),
     (Rule::AllVote, "C all vote"),
     (Rule::Confirmed, "D confirmed"),
     (Rule::ConfirmedOrStrong, "E D|strong pair"),
     (Rule::Persistent, "F E|persistent"),
+    (Rule::Escalating, "G E|escalating"),
 ];
 /// The rule for incidents in `watch` and the JSON output.
 pub const RULE: Rule = Rule::Confirmed;
 /// The rule for leads: alarms below incident level that RULE does not raise. A lead is a strong
 /// specialist with a second fly agreeing, the shape of a low-and-slow attack the single fly drowns
-/// (ISSUES O12), or a specialist naming the same suspect in a second episode (O38: red's slow
-/// stages fire a fly briefly, again and again). It costs look-alike alerts, so it is a separate,
-/// lower tier, and a persistent lead has one fly behind it, not two.
-pub const LEAD: Rule = Rule::Persistent;
+/// (ISSUES O12), or a specialist naming the same suspect in a second episode with a higher count
+/// (O38: red's slow stages fire a fly briefly, again and again; O39: without the rising count, the
+/// attacker's traffic after its intrusion echoes it and fills the queue). It costs look-alike
+/// alerts, so it is a separate, lower tier, and a persistent lead has one fly behind it, not two.
+pub const LEAD: Rule = Rule::Escalating;
 
 /// Turns each second's MBON spikes and suspects per fly into fly alarms, one second at a time,
 /// and answers whether a `Rule` raises an incident.
@@ -292,8 +298,9 @@ pub struct Coordinator {
     fired: Vec<Option<(usize, Vec<String>)>>, // per fly: last second it fired, and its suspects then
     cases: Vec<(std::collections::HashSet<String>, usize)>, // per case: entities named in it, last alert
     roster: Vec<bool>, // per fly: may it fire on this telemetry (FLYSOC_ROSTER, O21)
-    // per fly: top suspect -> (last second named, this episode's start, the previous episode's start)
-    episodes: Vec<std::collections::HashMap<String, (usize, usize, Option<usize>)>>,
+    // per fly: top suspect -> (last second named, this episode's start and highest count, the
+    // previous episode's start and highest count)
+    episodes: Vec<std::collections::HashMap<String, (usize, usize, usize, Option<(usize, usize)>)>>,
     persist_s: usize, // FLYSOC_PERSIST_S
 }
 
@@ -302,8 +309,11 @@ pub struct Coordinator {
 const CASE_S: usize = 600;
 
 impl Coordinator {
+    /// FLYSOC_THRESHOLD_SCALE (default 1) multiplies every fly's threshold: an evaluation knob for
+    /// recall at a fixed false-case budget (ISSUES O40), not a model setting.
     pub fn new(thresholds: &[f64]) -> Self {
-        Self { thresholds: thresholds.to_vec(), ema: vec![0.0; thresholds.len()], fired: vec![None; thresholds.len()], cases: Vec::new(), roster: roster(), episodes: vec![Default::default(); thresholds.len()], persist_s: std::env::var("FLYSOC_PERSIST_S").ok().and_then(|v| v.parse().ok()).unwrap_or(600) }
+        let scale: f64 = std::env::var("FLYSOC_THRESHOLD_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        Self { thresholds: thresholds.iter().map(|t| t * scale).collect(), ema: vec![0.0; thresholds.len()], fired: vec![None; thresholds.len()], cases: Vec::new(), roster: roster(), episodes: vec![Default::default(); thresholds.len()], persist_s: std::env::var("FLYSOC_PERSIST_S").ok().and_then(|v| v.parse().ok()).unwrap_or(600) }
     }
 
     /// Fly `f`'s evidence now, in multiples of its threshold.
@@ -311,22 +321,24 @@ impl Coordinator {
         self.ema[f] / self.thresholds[f].max(f64::EPSILON)
     }
 
-    /// Feeds second `s`; returns which flies fire now. A fly above its threshold fires only if
-    /// `fan[f]`: its suspects show fan-out (`fan_out`); otherwise it reacted to an event itself,
-    /// and on a big network that is novelty, not an attack (Phase 11, ISSUES O18).
-    pub fn second(&mut self, s: usize, mbon: &[u32], suspects: &[Vec<String>], fan: &[bool]) -> Vec<bool> {
+    /// Feeds second `s`; returns which flies fire now. `count[f]`: the history count behind fly f's
+    /// suspects (`count`). A fly above its threshold fires only with fan-out behind them (a count
+    /// of at least 2); otherwise it reacted to an event itself, and on a big network that is
+    /// novelty, not an attack (Phase 11, ISSUES O18).
+    pub fn second(&mut self, s: usize, mbon: &[u32], suspects: &[Vec<String>], count: &[usize]) -> Vec<bool> {
         let mut now = vec![false; mbon.len()];
         for f in 0..mbon.len() {
             self.ema[f] += (mbon[f] as f64 - self.ema[f]) / EVIDENCE_S;
-            now[f] = s >= detect::WARMUP_S && self.ema[f] > self.thresholds[f] && fan[f] && self.roster.get(f).copied().unwrap_or(true);
+            now[f] = s >= detect::WARMUP_S && self.ema[f] > self.thresholds[f] && count[f] >= 2 && self.roster.get(f).copied().unwrap_or(true);
             if now[f] {
                 self.fired[f] = Some((s, suspects[f].clone()));
                 if let Some(e) = suspects[f].first() {
-                    let ep = self.episodes[f].entry(e.clone()).or_insert((s, s, None));
+                    let ep = self.episodes[f].entry(e.clone()).or_insert((s, s, 0, None));
                     if s - ep.0 >= EPISODE_S {
-                        *ep = (s, s, Some(ep.1));
+                        *ep = (s, s, 0, Some((ep.1, ep.2)));
                     }
                     ep.0 = s;
+                    ep.2 = ep.2.max(count[f]);
                 }
             }
         }
@@ -392,11 +404,12 @@ impl Coordinator {
                 let strong: Vec<usize> = (0..SPECIALISTS).filter(|&f| now[f] && self.ema[f] >= STRONG * self.thresholds[f]).collect();
                 quorum(&all, &[single]).or_else(|| quorum(&all, &strong))
             }
-            Rule::Persistent => self.incident(s, now, suspects, Rule::ConfirmedOrStrong).or_else(|| {
+            Rule::Persistent | Rule::Escalating => self.incident(s, now, suspects, Rule::ConfirmedOrStrong).or_else(|| {
                 (0..SPECIALISTS).filter(|&f| now[f]).find_map(|f| {
                     let e = suspects[f].first()?;
-                    let prev = self.episodes[f].get(e)?.2?;
-                    (s - prev <= self.persist_s).then(|| (1.0 / all.len() as f32, e.clone()))
+                    let &(_, _, high, prev) = self.episodes[f].get(e)?;
+                    let (start, before) = prev?;
+                    (s - start <= self.persist_s && (rule == Rule::Persistent || high > before)).then(|| (1.0 / all.len() as f32, e.clone()))
                 })
             }),
         }
@@ -471,7 +484,7 @@ pub fn run(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), St
     for s in 0..seconds {
         let mbon: Vec<u32> = windows.iter().map(|w| w[s].spikes[detect::DETECT_ON]).collect();
         let suspects: Vec<Vec<String>> = windows.iter().map(|w| w[s].suspects.clone()).collect();
-        let fan: Vec<bool> = windows.iter().map(|w| fan_out(&w[s])).collect();
+        let fan: Vec<usize> = windows.iter().map(|w| count(&w[s])).collect();
         let now = coord.second(s, &mbon, &suspects, &fan);
         now.iter().enumerate().for_each(|(f, &x)| fired[f][s] = x);
         if now.iter().any(|&x| x) && std::env::var("FLYSOC_FLY_LOG").is_ok() {
@@ -611,7 +624,7 @@ pub fn path(fly: &Fly, syn: Synapses, train: &str, events: &str) -> Result<(), S
             recent.pop_front();
         }
         let mbon: Vec<u32> = windows.iter().map(|w| w.spikes[detect::DETECT_ON]).collect();
-        let fan: Vec<bool> = windows.iter().map(fan_out).collect();
+        let fan: Vec<usize> = windows.iter().map(count).collect();
         let suspects: Vec<Vec<String>> = windows.into_iter().map(|w| w.suspects).collect();
         let now = coord.second(s, &mbon, &suspects, &fan);
         for f in (0..FLIES.len()).filter(|&f| now[f]) {
@@ -699,7 +712,7 @@ fn play_marked(device: &wgpu::Device, queue: &wgpu::Queue, c: &Cluster, events: 
     let mut mark = |s: usize, w: &[detect::Window]| -> Vec<Option<bool>> {
         let mbon: Vec<u32> = w.iter().map(|w| w.spikes[detect::DETECT_ON]).collect();
         let suspects: Vec<Vec<String>> = w.iter().map(|w| w.suspects.clone()).collect();
-        let fan: Vec<bool> = w.iter().map(fan_out).collect();
+        let fan: Vec<usize> = w.iter().map(count).collect();
         let now = coord.second(s, &mbon, &suspects, &fan);
         let mut out = vec![None; w.len()];
         let Some((_, _, entity, _)) = coord.alert(s, &now, &suspects) else { return out };
@@ -777,11 +790,12 @@ fn verdict(name: &str, who: &str, (with, without): (f64, f64)) -> String {
     format!("{name}: {with:.1}x with {who}, {without:.1}x without; {answer}")
 }
 
-/// Whether a fly's suspects show fan-out: a count of at least 2 behind them. A fly with none
-/// reacted to an event itself (`detect::describe` says "no fan-out"). Chosen on the eval sets:
-/// on LANL it removed all 25 false DNS episodes and no attack episode; on synthetic data nothing.
-fn fan_out(w: &detect::Window) -> bool {
-    w.reason.is_some_and(|r| r.count >= 2)
+/// The history count behind a fly's suspects (0 with none). Fan-out is a count of at least 2: a
+/// fly with none reacted to an event itself (`detect::describe` says "no fan-out"). Chosen on the
+/// eval sets: on LANL it removed all 25 false DNS episodes and no attack episode; on synthetic
+/// data nothing.
+fn count(w: &detect::Window) -> usize {
+    w.reason.map_or(0, |r| r.count)
 }
 
 /// Phase 11: why an alert fired, one sentence per fly firing in second `s` (its strength against
@@ -878,7 +892,7 @@ pub fn live(fly: &Fly, syn: Synapses, train: &str) -> Result<(), String> {
             let windows = detect::windows(&c.circuit, &fired, fired_labels, player.suspects()).into_iter().map(|w| vec![w]).collect();
             let windows = pool(windows);
             let mbon: Vec<u32> = windows.iter().map(|w| w[0].spikes[detect::DETECT_ON]).collect();
-            let fan: Vec<bool> = windows.iter().map(|w| fan_out(&w[0])).collect();
+            let fan: Vec<usize> = windows.iter().map(|w| count(&w[0])).collect();
             let suspects: Vec<Vec<String>> = windows.iter().map(|w| w[0].suspects.clone()).collect();
             let now = coord.second(s, &mbon, &suspects, &fan);
             let truth = labels.remove(&s).unwrap_or_default();
@@ -1276,7 +1290,7 @@ impl Driver for Watch {
             }
             let windows: Vec<detect::Window> = pool(windows).into_iter().map(|mut w| w.remove(0)).collect();
             let mbon: Vec<u32> = windows.iter().map(|w| w.spikes[detect::DETECT_ON]).collect();
-            let fan: Vec<bool> = windows.iter().map(fan_out).collect();
+            let fan: Vec<usize> = windows.iter().map(count).collect();
             let suspects: Vec<Vec<String>> = windows.into_iter().map(|w| w.suspects).collect();
             let now = self.coord.second(s, &mbon, &suspects, &fan);
             let incident = self.coord.alert(s, &now, &suspects);
@@ -1356,23 +1370,24 @@ mod tests {
         let sus = vec![vec!["C1".to_string()], vec!["C2".to_string()]];
         let mut now = vec![];
         for s in 0..100 {
-            now = c.second(s, &[100, 100], &sus, &[true, false]);
+            now = c.second(s, &[100, 100], &sus, &[2, 1]);
         }
         assert_eq!(now, [true, false], "the fly without fan-out must not fire");
         assert!(c.strength(1) > 10.0, "but its evidence still accumulates: {}", c.strength(1));
         // once its suspects show fan-out, it fires at once: no waiting for the average to refill
-        assert_eq!(c.second(100, &[100, 100], &sus, &[true, true]), [true, true]);
+        assert_eq!(c.second(100, &[100, 100], &sus, &[2, 2]), [true, true]);
     }
 
     #[test]
-    fn rule_f_needs_a_second_episode_about_the_same_suspect_within_the_window() {
+    fn rules_f_and_g_need_a_second_episode_about_the_same_suspect_within_the_window() {
         // O38: one specialist fires briefly, again and again, about the same source
         let mut c = Coordinator::new(&[1.0; 5]);
         c.roster = vec![true; 5];
         c.persist_s = 600;
         let (net, quiet) = (vec![vec!["10.0.0.17".to_string()]; 5], [100, 0, 0, 0, 0]);
         let at = |c: &mut Coordinator, s: usize, mbon: [u32; 5]| {
-            let now = c.second(s, &mbon, &net, &[true; 5]);
+            let now = c.second(s, &mbon, &net, &[2; 5]);
+            assert!(c.incident(s, &now, &net, Rule::Escalating).is_none(), "O39: the same count is an echo");
             c.incident(s, &now, &net, Rule::Persistent)
         };
         let mut f = None;
@@ -1386,6 +1401,9 @@ mod tests {
         let again = (200..260).find_map(|s| at(&mut c, s, quiet));
         assert_eq!(again.map(|x| x.1).as_deref(), Some("10.0.0.17"), "a second episode within 600 s raises it");
         assert!(c.incident(260, &[false; 5], &net, Rule::Persistent).is_none(), "and only while the fly fires");
+        // O39: a third episode with a higher count than the second escalates
+        let now = c.second(400, &[100, 0, 0, 0, 0], &net, &[3, 2, 2, 2, 2]);
+        assert_eq!(c.incident(400, &now, &net, Rule::Escalating).map(|x| x.1).as_deref(), Some("10.0.0.17"));
         // too late: the earlier episode is out of the window
         c.persist_s = 10;
         assert!(c.incident(259, &[true, false, false, false, false], &net, Rule::Persistent).is_none());
@@ -1418,7 +1436,7 @@ mod tests {
         let sus = vec![vec!["C17693".to_string()]; 5];
         let (mut now, s) = (vec![], detect::WARMUP_S + 100);
         for t in 0..=s {
-            now = c.second(t, &[100; 5], &sus, &[true; 5]);
+            now = c.second(t, &[100; 5], &sus, &[2; 5]);
         }
         assert_eq!(now, [false, true, false, false, false], "only the identity fly may fire");
         let (kind, _, entity, _) = c.alert(s, &now, &sus).expect("alone, it still raises an alert");
@@ -1428,18 +1446,16 @@ mod tests {
         all.roster = vec![true; 5];
         let one = [false, true, false, false, false];
         for t in 0..=s {
-            all.second(t, &[0, 100, 0, 0, 0], &sus, &[true; 5]);
+            all.second(t, &[0, 100, 0, 0, 0], &sus, &[2; 5]);
         }
         assert!(all.alert(s, &one, &sus).is_none());
     }
 
     #[test]
-    fn fan_out_needs_a_count_of_at_least_two() {
+    fn the_count_behind_no_suspect_is_zero() {
         let w = |reason| detect::Window { spikes: [0; detect::TRACED.len()], labels: vec![], suspects: vec![], reason };
         let r = |count| Some(detect::Reason { what: "src_failed_users", count });
-        assert!(!fan_out(&w(None)), "no suspect, no fan-out");
-        assert!(!fan_out(&w(r(0))) && !fan_out(&w(r(1))), "0 or 1 is no fan-out");
-        assert!(fan_out(&w(r(2))) && fan_out(&w(r(40))));
+        assert_eq!((count(&w(None)), count(&w(r(1))), count(&w(r(40)))), (0, 1, 40), "no suspect counts 0");
     }
 
     #[test]
