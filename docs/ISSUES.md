@@ -96,7 +96,7 @@ through `tools/lanl.py` (README "Real data"). First eval results: the identity f
 team's computer in both daytime incidents among 21 alarms in 4 hours; it misses the evening
 campaign (O15). Weekday calibration was needed (M11).
 **Limits of the data**: LANL labels only the red team's logons, so only the identity fly can be
-scored; process names and most ports are anonymised, DNS has no domain names, flows end on day 15.
+scored; process names and most ports are anonymised, DNS has no domain names, flows thin out on day 15 and stop on day 23 (O42).
 **Since**: O15's evening miss is caught (Phase 9), the final slices are reported (O16, O20), and
 fresh days show the fly does not generalise (O24). **Next**: a second real dataset judged blind,
 DARPA OpTC (O34). OTRF Security-Datasets would label endpoint activity.
@@ -1050,7 +1050,7 @@ incidents with no more false cases per shift.
 **Pre-registered final days, false cases only**: every LANL day with red-team events (1, 2, 5-9,
 12-15, 20-22, 26-29) has been used for training, calibration, eval or final, so no unseen day can
 measure recall; OpTC stays for one blind run at the end (O34). Days 10, 11, 17, 18, 19, 23, 24,
-25, 30, 31, 32, 33, 34 and 35 (all four sources; flows end on day 36.2; no red-team event on any)
+25, 30, 31, 32, 33, 34 and 35 (no red-team event on any; first written as "all four sources", which is wrong, see O42)
 have never been played to a fly. Earlier touches: days 10 and 11 had their logon rate counted
 (M11, weekends), days 17-19 gave the relationship detector's lines a try (O25), and the
 relationship detector has run over all 58 days (O26, O32), so for it no day is unseen. Each day is
@@ -1183,6 +1183,56 @@ by x1.5 (rewire 3, all flies, needed x2).
 the pre-registered red-free days (O40).
 **Where**: `tools/null_fly.py`, `build` in `src/cluster.rs`, `data/runs/o41/` (`run.sh`, `table.py`).
 **Lesson**: compare which incidents are caught, not how many; and put a chance row beside recall.
+
+### O42. LANL without the endpoint and DNS flies: false cases on red-free days (P8, done)
+**Why**: O41's removal rule drops both flies on LANL (13 false eval cases to 0, same incidents), but
+that was seen on the eval slices. The days pre-registered in O40 say what it costs on days no fly has met.
+**Setup, written before any of these days is played**: roster `network,identity,single fly`,
+otherwise O40's LANL setup (`train.jsonl`, `calib_wd.jsonl`, threshold scale 1, rules D + G).
+Days 10, 11, 17, 18, 19, 23, 24, 25 and 30-35: 14 days, 42 shifts, none on a red-team day
+(checked against `redteam.txt`), so every case is false and recall is not measured.
+**Compared with, on the same shifts**: the identity fly's own alarms, which is README's LANL recipe
+until now (`FLYSOC_ROSTER=identity`), and the plain failed-users count.
+**Change from O40's plan**: each day is still scored whole, but cut into its three 8-hour shifts
+(a whole day needs about 8 GB of memory per run). Each shift starts with empty 15-minute histories,
+and a case or episode spanning a boundary is split.
+**Reading**, pooled over the 42 shifts, with weekdays and weekends also given apart: the budget (at
+most 1 false case per shift) is *met* if the 95% interval lies at or below 1, *not settled* if the
+rate is at or below 1 but the interval reaches past it, *missed* if the rate is above 1. The roster
+replaces `identity` in the LANL recipe if it has no more false cases: on eval both catch the same
+two incidents. Nothing is tuned on these days.
+**Correction, before any shift had finished** (counted over `flows.txt` and `dns.txt`): O40 said
+these days hold all four sources. They do not. Flows run at 1.7-5.3 million per 8-hour shift through
+day 14, at 0.3-0.6 million on days 15-22, and stop on day 23 before 08:00 (a few thousand on days
+26-29). DNS stops with them and comes back on day 26 at about 15 times its old volume. A fly cannot
+raise a false alarm on telemetry that is missing, so the pooled rate flatters the network and single
+flies. Results are therefore also given by flow coverage: *full* (days 10, 11: 6 shifts, both weekend
+days), *thin* (17, 18, 19 and day 23 00-08: 10 shifts), *none* (26 shifts). Only *full* tests the
+three-fly roster on the telemetry it was trained on, and no red-free weekday with full flows is left.
+The same gap touches earlier results: eval_3-6 (days 15-22) had thin flows and the finals of days
+26-29 almost none, so the network and single flies were short of input there. The identity fly and
+the failed-users count read logons only and are not affected.
+**Results** (once, 2026-12-21, `data/runs/o42/table.md`; every case is false):
+
+| detector | all 42 shifts | weekdays (18) | weekends (24) | full flows (6) | thin (10) | none (26) |
+|---|---|---|---|---|---|---|
+| rule D (incidents) | 0, 0.00 (0.00-0.09) | 0 | 0 | 0 | 0 | 0 |
+| D + G without endpoint, DNS | **2, 0.05 (0.01-0.17)** | 2, 0.11 | 0 | 0 | 0 | 2 |
+| identity fly alone (old recipe) | 52, 1.24 (0.92-1.62) | 47, 2.61 | 5, 0.21 | 1 | 2 | 49 |
+| plain count: failed users | 13, 0.31 (0.16-0.53) | 13, 0.72 | 0 | 0 | 0 | 13 |
+
+**Reading**:
+- **Budget**: *met*. The roster's interval lies below 1. Both false cases are on day 35, 08:00-16:00
+  (C2521, C1503), the shift where the identity fly alone raised 14.
+- **Recipe**: the roster has fewer false cases than `identity` alone, so it is now README's LANL recipe.
+- **Caveats**: 36 of the 42 shifts had thin or no flows, so the network and single flies had little
+  to fire on. The few false cases come from rule G's persistence and escalation over the identity
+  fly, not from the extra flies. On weekdays the identity fly alone and the count are noisier:
+  busier days.
+- **Not measured**: held-out recall with this roster. The finals were reported once under the old
+  setups (O21, O39), and rerunning them now would reuse them.
+**Where**: `data/runs/o42/` (`run.sh`, `table.py`), days cut to `data/telemetry/lanl/quiet/`.
+**Lesson**: check that every source is present in the data before pre-registering on it.
 
 ## Solved: simulation and GPU
 

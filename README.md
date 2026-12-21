@@ -308,7 +308,7 @@ empty for none; Phase 9).
 `FLYSOC_LIVE_MARKS=<file>` lets an analyst mark `flysoc live`'s alerts ([Phase 12](#phase-12-live-mode)).
 `FLYSOC_WATCH_PATH=1` starts `watch` and `snapshot` with paths lit (the P key).
 `FLYSOC_PATH_IMAGES=<dir>` makes `flysoc path` draw each alarm's path as a PPM image ([Phase 6](#phase-6-the-path-of-an-alarm)).
-`FLYSOC_ROSTER=identity,...` lets only the listed flies fire; a roster of one raises leads alone (O21). Use `identity` on LANL.
+`FLYSOC_ROSTER=identity,...` lets only the listed flies fire; a roster of one raises leads alone (O21). Use `network,identity,single fly` on LANL (O42; `identity` before).
 `FLYSOC_MARKS=<n>` lets a simulated analyst mark the first n new queue entries, one per machine, as
 they are raised; a false alarm teaches the flies that fired that its Kenyon cells were safe
 ([Phase 10](#phase-10-design-a-fly-that-sleeps), O30). Off by default; one fly per role only.
@@ -1507,7 +1507,7 @@ seconds where `zcat` takes minutes per pass.
 
 ```sh
 python3 tools/lanl.py <start_s> <hours> <out.jsonl>   # e.g. day 8, 09:00: $((8*86400 + 9*3600)) 4
-FLYSOC_ROSTER=identity FLYSOC_CALIB=data/telemetry/lanl/calib_wd.jsonl FLYSOC_FLY_LOG=fly.tsv \
+FLYSOC_ROSTER="network,identity,single fly" FLYSOC_CALIB=data/telemetry/lanl/calib_wd.jsonl FLYSOC_FLY_LOG=fly.tsv \
   ./target/release/flysoc cluster data/telemetry/lanl/train.jsonl data/telemetry/lanl/eval_1.jsonl
 python3 tools/lanl_score.py data/telemetry/lanl/eval_1.jsonl fly.tsv
 ```
@@ -1528,7 +1528,7 @@ successful NTLM network logons with stolen accounts). Its flows and processes ar
 count as benign. Red-team logons less than 30 minutes apart form one incident. Incidents last hours,
 so "an alarm fired during it" means little: `tools/lanl_score.py` counts an alarm episode as
 about the attack only if a suspect it names took part in a red-team logon from 10 minutes before
-to 1 minute after it starts. Flows end on day 15, so slices come from days 3-14, in time order:
+to 1 minute after it starts. Flows drop to about a seventh on day 15 and stop on day 23 (O42), so these slices come from days 3-14, in time order:
 
 | use | slice | events | red-team logons (incidents) |
 |---|---|---|---|
@@ -1749,6 +1749,19 @@ roster queues 12 alerts, 0 about the red team, 0 of 6 incidents. Three of those 
 logon, which a fan-out count cannot see, and in four every user-source pair had been seen before.
 Flagging logons whose user, source and destination pairs are all new catches 2 of 6 and is about
 7% precise, so first-seen alone is not the answer.
+
+**Alert fatigue (O40-O42).** The budget is at most 1 false case per 8-hour shift. A *case* is
+alerts linked the way the coordinator links them (`tools/fatigue.py`). On the eval slices (3 shifts),
+all of the five-fly team's 13 false cases involve the endpoint fly, which LANL cannot label. Without
+the endpoint and DNS flies the team catches the same 2 incidents with 0 false cases. Played once
+on 14 red-free days nothing had seen (42 shifts), rules D + G with roster `network,identity,single fly`
+raise **2 false cases, 0.05 per shift (95% 0.01-0.17)**. The identity fly alone, the recipe until
+now, raises 52 (1.24 per shift), and a plain failed-logon count 13 (0.31).
+Caveats:
+- These days measure false cases only, because there is no red team on them.
+- Flows thin out on day 15 and stop on day 23, so 36 of the 42 shifts give the network fly little
+  or nothing to smell. The 6 full-flow shifts (days 10 and 11, a weekend) hold 0 false cases.
+- Recall with this roster is measured on eval only: 2 of 9.
 
 **Logon relationships (O25).** `tools/lanl_relations.py` is a plain detector, no fly involved. Per
 source computer and hour it counts logons whose user-source, source-destination and user-destination

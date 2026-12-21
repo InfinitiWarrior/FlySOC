@@ -317,11 +317,23 @@ stdin as they happen, with adapters for Zeek, Sysmon/Windows event logs and a si
 prints `cluster`'s alerts byte for byte (447 with rule G's leads). Replayed at real speed it keeps up and takes a mark
 within a second. A week on a live network is open (O36).
 
+**Alert fatigue** (O40-O42, README "Alert fatigue"). Against a budget of 1 false case per 8-hour
+shift, the five-fly team has 4.3 per shift on the LANL eval slices, all of them from the endpoint
+fly. Without the endpoint and DNS flies the eval incidents stay the same (2 of 9) and false cases
+fall to 0. On 14 red-free days played once, that roster raises 0.05 per shift (95% 0.01-0.17).
+The identity fly alone raises 1.24 and a plain failed-logon count 0.31.
+
 ## 9. Threats to validity
 
 - **One real intrusion campaign.** LANL holds one red team. Every LANL number, the relationship
   detector's AP included, is one campaign, and several of its rules were chosen with LANL's labels
   in view. OpTC (O34) is the planned blind test.
+- **The wiring is not shown to matter in detail** (O41). Shuffling the circuit's layer structure
+  loses both of the real connectome's LANL eval incidents and triples its false cases. Rewiring
+  inside the layers is inconclusive: seed to seed it catches 3-4 of 9 against 2, with more false
+  cases. On LANL, recall is no better than the same alerts at random times.
+- **Missing LANL telemetry.** Flows thin to a seventh on day 15 and stop on day 23 (O42). Four of
+  the six LANL eval slices and the day 26-29 finals gave the network and single flies little or no input.
 - **Synthetic data from our own generator.** The synthetic advantage may reflect the generator's
   assumptions more than detection ability.
 - **Bookkeeping, not neurons, names the suspect.** The entity in an alert comes from FlySOC's
