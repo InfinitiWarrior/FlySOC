@@ -62,6 +62,19 @@ peak within the hour list the source; score per flow is `suspicion` as on LANL; 
 flow. Scored on 23-25 Sep, per flow, AP and AUC for lateral movement only and for all labels, with
 LMDEval's deduplication and address-to-host mapping, beside a never-seen (source, destination)
 baseline. Nothing is tuned on the test days; if it fails, it is reported as failed.
+**Dry run on the benign files** (2026-12-19, `data/runs/o34/benign_dryrun.txt`, 33 s): all 214 benign
+files parse, giving 28,528,691 flows after deduplication across 2,192 hosts or addresses. The lines
+are now fixed: new3 43, newport 241, newdst 132. Disclosure: the benign folder `20-23Sep19` runs
+into 23 Sep, so 2,016,555 benign flows of the test window were scored with no labels. The
+flow-relations detector listed none of them, and the never-seen (src, dst) baseline flagged 39.
+Nothing was changed after seeing this.
+**Download complete** (2026-12-20 17:51): all 366 files are in, 971 GiB raw on the second drive:
+214 benign, 139 evaluation and 13 in `ecar/short/`. The `short` files are not copies. They hold
+17-18 Sep for the five host groups that `benign/17-18Sep19` lacks (AIA-26-50, 76-100, 126-150,
+176-200, 226-250). The dry run above left them out, so those hosts' warm-up was missing. Open
+question before the blind run: whether LMDEval's extraction reads `short/` (it decides
+comparability with the published numbers). If it does, the lines are fixed again with them
+included, still before any test-day label is read.
 
 ### O1. The team does not beat the single fly on everything (P3)
 **Symptom**: on the final set (10 intrusions, 50 look-alikes, never used for choices), the default
@@ -1080,6 +1093,96 @@ What the results say:
 
 **Where**: `tools/fatigue.py`, `FLYSOC_THRESHOLD_SCALE` in `Coordinator::new`, the strength
 column of `tools/baselines.py`; runs in `data/runs/o40/` (`run.sh`, `table.py`, `table.md`).
+
+### O41. Does the fly's wiring matter? Null connectomes, lesions, chance alerts (P8, open)
+**Why**: on synthetic eval plain counts match rule D (10/10, 0 false cases, O40), so a reviewer's
+first question is whether a random network of the same size, run the same way, does as well.
+Nothing so far compared the FlyWire wiring with anything but other detectors.
+**Design, written before any null run** (`tools/null_fly.py`; the same simulator, training,
+calibration, eval slices, threshold scales 1, 1.5, 2, 3 and scorer, `tools/fatigue.py`, as O40; only
+`FLYSOC_FLY` changes):
+- *rewire*: every synapse keeps its presynaptic neuron and signed weight; its postsynaptic neuron
+  is permuted among synapses with the same (pre cell class, post cell class). Every neuron keeps
+  its in- and out-degree, every class pair its synapse count, so the circuit's layers
+  (`detect.rs` LAYERS) and which connections survive its forward cut stay the same; who connects
+  to whom inside them is random. Seeds 1, 2, 3.
+- *shuffle*: the same permutation among all synapses with both ends in the simulated circuit,
+  class pairs ignored: degrees kept, layer structure gone. Seeds 1, 2, 3.
+- *lesions*: the outgoing synapses of APL (the Kenyon cells' feedback inhibition), of the antennal
+  lobe's local neurons (ALLN) and of the lateral horn (LHLN, LHCENT) removed, one at a time.
+- *chance*: each detector's own alerts, with their entities kept and their times drawn uniformly over
+  the file, 100 draws: volume without timing.
+In real flies projection neuron to Kenyon cell wiring is itself close to random (Caron et al.
+2013), so *rewire* may well change nothing; *shuffle* tests the layers.
+**Pre-registered reading**, on rule D + G (all flies; on LANL also without the endpoint and DNS
+flies) at threshold scale 1 and at the budget: the wiring "is not shown to matter" if a null's mean
+over seeds is within the real connectome's 95% interval on false cases per shift and catches at
+least the same eval incidents, on both networks. A lesion "matters" if it loses an incident or adds false cases
+beyond that interval. Eval sets only; whichever way it comes out, it is reported.
+**Cache**: the trained-cluster cache was keyed on training file, calibration file and binary but not
+on the connectome, so a null connectome with as many plastic synapses would have loaded the real
+one's trained weights. Fixed before any null run: `FLYSOC_FLY`'s file is in the key (`cluster.rs`
+`build`).
+**First run, stopped 2026-12-20 01:37**: every null and lesion job failed at load
+(`data/null/<name>.json: No such file`), because `Fly::load` reads neuron names from a `.json` next
+to the `.bin` and `tools/null_fly.py` wrote only the `.bin`. The 9 name files are now copies of
+`data/fly.json`. The real-connectome and fly-removal jobs ran, and the real one reproduces O40
+byte for byte on `syn_21` and `lanl_1` at x1. That shows the cache-key rebuild changed nothing.
+Resume: `P=8 data/runs/o41/run.sh` (finished jobs are skipped).
+
+**Results** (eval sets, `data/runs/o41/table.md`; rule D + G at x1, false cases per shift, then
+recall; "same two" are the real connectome's LANL incidents, eval_1 @12982 and eval_2 @475, "other
+two" are eval_3 @1641 and @8383):
+
+| connectome | synthetic | LANL, all flies | at budget | LANL without endpoint, DNS | at budget | LANL incidents |
+|---|---|---|---|---|---|---|
+| real | 0.0, 10/10 | 4.3 (2.3-7.4), 2/9 | 2/9 | 0.0 (0.0-1.2), 2/9 | 2/9 | same two |
+| rewire 1 | 0.0, 10/10 | 5.3, 4/9 | 1/9 | 1.0, 4/9 | 1/9 | same two + other two |
+| rewire 2 | 0.0, 10/10 | 6.7, 4/9 | 1/9 | 1.0, 4/9 | 1/9 | same two + other two |
+| rewire 3 | 0.0, 10/10 | 8.3, 3/9 | 2/9 | 1.3, 3/9 | 2/9 | eval_2 @475 + other two |
+| shuffle 1, 2, 3 | 0.0, 10/10 | 13.3, 14.7, 13.0, 2/9 | 0/9 | 0.7, 0.7, 0.7, 2/9 | 2/9 | other two only |
+| lesion APL | 0.0, 10/10 | 8.0, 2/9 | 0/9 | 0.7, 2/9 | 2/9 | other two only |
+| lesion ALLN | 0.0, 10/10 | 0.0, 2/9 | 2/9 | 0.0, 2/9 | 2/9 | same two |
+| lesion lateral horn | 2.4, 10/10 | 2.0, 2/9 | 2/9 | 0.0, 2/9 | 2/9 | same two |
+
+Verdicts by the pre-registered reading:
+- **Shuffle: fails, so the class-to-class structure matters here.** Its mean of 13.7 false cases per
+  shift is outside the real 2.3-7.4, and all three seeds lose both of the real connectome's
+  incidents. They catch two others, so the equal count (2/9) hides a complete swap.
+- **Rewire: the condition for "not shown to matter" is not fully met, and no benefit of the real
+  wiring is shown either.** Mean false cases (6.8; 1.1 without endpoint and DNS) are inside the real
+  intervals, but seed 3 loses eval_1 @12982, and at the budget two seeds catch 1/9 against 2/9. At x1
+  all three catch more than the real one (3-4 of 9). Three seeds and 9 incidents cannot settle it.
+- **Lesions**: APL matters (loses both incidents, 8.0 false cases). ALLN and the lateral horn do not.
+  Without ALLN the false cases fall from 13 to 0; seen on eval only, so a lead, not a result.
+- **Synthetic eval separates none of the connectomes**: 10/10 for every one, at most 1 false case.
+
+**Fly removal** (real connectome, removal rule of O40):
+
+| without | synthetic | LANL | rule says |
+|---|---|---|---|
+| endpoint | 0.0, 10/10 | 0.0, same two | goes |
+| DNS | 0.0, 10/10 | 4.3, same two | goes |
+| endpoint and DNS | 0.0, 10/10 | 0.0, same two | goes |
+| identity | 0.0, 10/10 | 4.3, 0/9 | stays |
+| network | 2.4 (1 case), 10/10 | 4.3, same two | stays, by one false case |
+| single fly | 2.4 (1 case), 10/10 | 4.3, same two | stays, by one false case |
+
+The network and single flies' place rests on one synthetic false case in 0.42 shifts; without either,
+false entries fall from 26.4 to 12.0 per shift. With all five flies the plain failed-users count beats
+the team by the same rule (O40: 10/10 and 0.0 on synthetic; on LANL 1.7 against 4.3 and the same two
+incidents plus one). Without the endpoint and DNS flies the team has fewer false cases on LANL (0.0)
+but still one incident less.
+**Chance** (100 draws of the same alerts at random times): synthetic 16.1 false cases per shift and
+10/10; LANL 20.0 and 3.0/9 (all flies), 1.2 and 3.0/9 (without endpoint, DNS). Timing buys fewer
+false cases, but recall is no better than chance timing on either network: it comes from
+which entity is named. Recall as defined in O40 is therefore weak evidence by itself.
+**Runs left out**: 352 jobs at x2 and x3 were dropped, because every row but one was within the budget
+by x1.5 (rewire 3, all flies, needed x2).
+**Open**: no model has changed. Removing the endpoint and DNS flies waits for a decision, and for
+the pre-registered red-free days (O40).
+**Where**: `tools/null_fly.py`, `build` in `src/cluster.rs`, `data/runs/o41/` (`run.sh`, `table.py`).
+**Lesson**: compare which incidents are caught, not how many; and put a chance row beside recall.
 
 ## Solved: simulation and GPU
 

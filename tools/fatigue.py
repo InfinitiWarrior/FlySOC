@@ -67,11 +67,16 @@ def cases(alerts):
 
 
 @functools.lru_cache(maxsize=None)
-def hours(path):
+def span(path):
     a = b = None
     for line in open(path):
         t = json.loads(line)["ts"]
         a, b = (t, t) if a is None else (min(a, t), max(b, t))
+    return a, b
+
+
+def hours(path):
+    a, b = span(path)
     return (b - a) / 3600
 
 

@@ -146,7 +146,8 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, circuit: Fly, syn: Syna
         Some(p) => std::fs::read(&p).map_err(|e| format!("{p}: {e}"))?,
         None => vec![],
     };
-    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2) ^ detect::fnv(&dream_bytes).rotate_left(3) ^ detect::fnv(format!("{:?}", dream_cap()).as_bytes()).rotate_left(4);
+    let key = detect::fnv(&train_bytes) ^ detect::fnv(&exe).rotate_left(1) ^ detect::fnv(&calib_bytes).rotate_left(2) ^ detect::fnv(&dream_bytes).rotate_left(3) ^ detect::fnv(format!("{:?}", dream_cap()).as_bytes()).rotate_left(4)
+        ^ std::env::var("FLYSOC_FLY").ok().and_then(|p| std::fs::read(p).ok()).map_or(0, |b| detect::fnv(&b).rotate_left(5)); // O41: a null connectome trains its own
     let cache = format!("data/cache/cluster{k}{}{}-{key:016x}.bin", if sharded() { "s" } else { "" }, history_only().join("+") + if sleeps() { "z" } else { "" } + if fine() { "f" } else { "" });
     if let Some((w, thresholds)) = load_cache(&cache, mb.plastic.w.len(), FLIES.len()).filter(|_| !fresh) {
         sim.set_plastic(queue, &w);
