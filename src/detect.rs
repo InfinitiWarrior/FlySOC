@@ -262,6 +262,9 @@ pub struct Event {
     process: Option<String>,
     parent: Option<String>,
     query: Option<String>,
+    /// tools/endpoint.py: processes in the last minute new to this host and its peers, after a logon
+    /// from a new source (O43). Set: the history count of a process event is this one.
+    new_processes: Option<usize>,
 }
 
 fn conn() -> String {
@@ -357,6 +360,7 @@ impl History {
                 ("src_failed_users", self.distinct(format!("failed<{}", f(&e.src)), e.ts, failed, LONG_HISTORY_S), true)
             }
             // distinct processes started on this host: remote command sessions start several
+            "proc" if e.new_processes.is_some() => ("host_new_processes", (e.new_processes.unwrap_or(0), e.new_processes.unwrap_or(0)), false),
             "proc" => ("host_processes", self.distinct(format!("procs<{}", f(&e.host)), e.ts, Some(f(&e.process)), HISTORY_S), false),
             // distinct names this host looked up under one base domain: tunnels use many
             "dns" => {
@@ -400,6 +404,7 @@ pub fn describe(r: Reason, who: &str) -> (String, Option<&'static str>) {
         "src_ports" => (format!("{who} connected to {} distinct ports in 15 minutes", r.count), "T1046 Network Service Discovery"),
         "src_failed_users" => (format!("{} distinct users failed to log in from {who} in 15 minutes", r.count), "T1110.003 Password Spraying"),
         "host_processes" => (format!("{} distinct processes started on {who} in 1 minute", r.count), "T1569.002 Service Execution"),
+        "host_new_processes" => (format!("{} processes new to {who} and its peers started in 1 minute, after a logon from a new source", r.count), "T1569.002 Service Execution"),
         "names_per_domain" => (format!("{who} looked up {} distinct names under one domain in 15 minutes", r.count), "T1048 Exfiltration Over Alternative Protocol (DNS)"),
         _ => return (format!("unusual activity involving {who}"), None),
     };
@@ -910,6 +915,8 @@ mod tests {
         // Phase 11: History reports which count it computed, so an alert can say what it saw
         let mut h = History::default();
         let ev = |kind: &str| Event { kind: kind.into(), src: Some("C1".into()), host: Some("C1".into()), ..Default::default() };
+        let new = Event { new_processes: Some(3), ..ev("proc") };
+        assert_eq!((History::default().observe(&new).components, History::default().observe(&new).count), (vec!["host_new_processes=3".to_string()], 3));
         for (kind, what) in [("conn", "src_ports"), ("auth", "src_failed_users"), ("proc", "host_processes"), ("dns", "names_per_domain"), ("other", "")] {
             assert_eq!(h.observe(&ev(kind)).what, what, "kind {kind}");
         }

@@ -323,6 +323,11 @@ fly. Without the endpoint and DNS flies the eval incidents stay the same (2 of 9
 fall to 0. On 14 red-free days played once, that roster raises 0.05 per shift (95% 0.01-0.17).
 The identity fly alone raises 1.24 and a plain failed-logon count 0.31.
 
+A rebuilt endpoint feature (O43) counts processes new to a host and its peers after a logon from a
+new source. As a plain count it raises 0.24 false cases per shift on the red-free days (95%
+0.11-0.44) and catches 10/10 on synthetic eval. A fly trained on the same count names 0/10: the
+signal is two or three events, and the fly does not pick it up.
+
 ## 9. Threats to validity
 
 - **One real intrusion campaign.** LANL holds one red team. Every LANL number, the relationship

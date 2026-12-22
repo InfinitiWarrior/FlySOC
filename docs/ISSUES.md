@@ -1234,6 +1234,86 @@ the failed-users count read logons only and are not affected.
 **Where**: `data/runs/o42/` (`run.sh`, `table.py`), days cut to `data/telemetry/lanl/quiet/`.
 **Lesson**: check that every source is present in the data before pre-registering on it.
 
+### O43. Endpoint features rebuilt: fleet prevalence, new to host or peers, recent new logon (P8, done: the count passes, the fly fails)
+**Why**: the endpoint fly raises 215 false cases per shift on the LANL eval slices and 142 on
+synthetic eval (O40), and counting processes instead of naming them did not fix it (O37).
+**Design, written before any result** (`tools/endpoint.py`). Each feature is tested as a plain
+count first; a fly is trained only on one that passes. The count is the distinct processes started
+on a host in the last 60 s that are:
+- *new*: first seen on this host less than a day ago;
+- *rare*: new, and seen on at most 1% of the hosts (at least 1) up to a day ago;
+- *peer*: new, and not seen up to a day ago on any host of its peer group (hosts that receive
+  human remote logons, or hosts that do not);
+- each of these again *+logon*: only if, in the 300 s before, the host received a remote logon from
+  a source first seen logging on to it less than a day ago.
+
+"First seen" comes from all LANL days before the event, not from the slice. On synthetic, what
+the benign events of `cluster_train` and `cluster_calib` hold is known, the rest is new. The one-day
+delay keeps an attack from making its own tools look common.
+**Threshold**: the flies' rule, the 99.5% quantile of the calibration file's per-second highest
+count, and at least 2 (the coordinator's fan-out gate). Scored as O40 on the eval sets.
+**Pre-registered choice**: a feature passes if it catches 10/10 on synthetic eval with no more false
+cases than the plain process count (0), and stays at or below 1 false case per shift on LANL eval.
+Of those that pass, the one with the fewest false LANL cases goes to a fly; ties go to the simpler.
+LANL labels no processes, so there it measures volume only.
+
+**Eval result** (`data/runs/o43/table.md`): every feature, and the plain process count, catches 10/10
+on synthetic with 0 false cases, so synthetic does not separate them. LANL eval, false cases per
+shift, with the number of processes a minute needed to alarm there:
+
+| count | false cases per shift (95%) | alarms from |
+|---|---|---|
+| new | 4.0 (2.1-7.0), 12 | 80 |
+| rare | 1.0 (0.2-2.9), 3 | 33 |
+| peer | 2.0 (0.7-4.4), 6 | 13 |
+| new + logon | 13.7 (9.8-18.5), 41 | 5 |
+| rare + logon | 7.7 (4.9-11.5), 23 | 3 |
+| peer + logon | 1.0 (0.2-2.9), 3 | 2 |
+| plain process count | 14.3 (10.4-19.3), 43 | - |
+
+**Flaw in the pre-registered choice**: *rare* and *peer + logon* tie at 3 cases and the rule takes
+the simpler, *rare*. But *rare* is quiet because calibration puts its line at 33 processes a
+minute; the synthetic attacker starts 4 on a host, so on LANL it could never fire on one like it.
+Volume without recall rewards blindness. *peer + logon* fires from 2.
+**Held-out step, written before it is run**: both are played once on O42's 42 red-free shifts, which no
+endpoint feature has touched. *peer + logon* goes to a fly, against the letter of the rule above, only
+if it stays at or below 1 false case per shift there.
+
+**Held-out volume** (`data/runs/o43/quiet.md`, 42 red-free shifts, once): *peer + logon* 10 false cases,
+0.24 per shift (0.11-0.44), all on weekdays; *rare* 19, 0.45 (0.27-0.71). *peer + logon* goes to a fly.
+**The fly, written before it is trained**: `tools/endpoint.py annotate` writes the count into each
+process event (`new_processes`), and the endpoint fly smells only that count, on the fine scale
+(`FLYSOC_HISTORY_ONLY=identity,endpoint`); the single fly smells it beside the names. Retrained on
+O40's sets, with `annotate` applied to training, calibration and eval alike. It is adopted if the
+endpoint fly names 10/10 on synthetic eval with at most 1 false case there and at most 1 per shift on
+LANL, and D + G with all five flies keeps every incident it has now with no more false cases than
+without the endpoint fly (O41: 0 on synthetic, 0 on LANL). Otherwise the plain count is the better part.
+
+**Result of the fly** (`data/runs/o43/fly_table.md`, eval sets; false cases per shift, recall):
+
+| | synthetic, today | synthetic, rebuilt | LANL, today | LANL, rebuilt |
+|---|---|---|---|---|
+| endpoint fly | 141.6, 2/10 | 0.0, **0/10** | 215.3 | 0.7 (0.1-2.4), 2 cases |
+| single fly | 43.2, 10/10 | 45.6, 10/10 | 0.0, 0/9 | 0.0, 0/9 |
+| rule D + G, five flies | 0.0, 10/10 | 2.4 (1 case), 10/10 | 4.3, 2/9 | 0.0, 2/9 |
+
+**Decision**: not adopted. The fly is quiet but names no synthetic intrusion, and the team gains one
+false case there; the pre-registered condition asked for 10/10 and none. The plain *peer + logon*
+count has 10/10 and 0 on the same files, so by O40's removal rule the count is the better part.
+**Likely cause** (not tested): the attack's signal is two or three events with a count of 1 or 2,
+among about 8 process events a second with a count of 0. Count 2 shares half its glomeruli with
+count 0, which training teaches is safe, and the 20 s average dilutes the rest. The fly's threshold
+calibrated to 0.0 spikes/s and still nothing crossed it on synthetic.
+**What stands**: *peer + logon* as a plain count is the first endpoint signal within the alert budget
+on LANL (0.24 per shift held out, against 14.3 on eval for the plain process count). It is not wired
+into the coordinator. Whether it catches real attacks is unknown: LANL labels no processes.
+**Regression**: without annotated telemetry the default is unchanged (`cluster_eval_21` byte for
+byte as in O41).
+**Where**: `tools/endpoint.py`; `Event::new_processes` and `History::observe` in `src/detect.rs`
+(only used by annotated files); `data/runs/o43/`.
+**Lesson**: when a rule sees the signal in one event, averaging spikes over 20 s can only lose it.
+And a detector's false-alarm rate says nothing until you know what count it would need to fire.
+
 ## Solved: simulation and GPU
 
 ### S1. Pull-based simulation was too slow (P0)

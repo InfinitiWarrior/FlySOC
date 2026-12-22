@@ -1763,6 +1763,13 @@ Caveats:
   or nothing to smell. The 6 full-flow shifts (days 10 and 11, a weekend) hold 0 false cases.
 - Recall with this roster is measured on eval only: 2 of 9.
 
+**Endpoint features (O43).** `tools/endpoint.py` counts processes started on a host within a minute
+that are new to it and to hosts like it, right after a logon from a new source. As a plain count it
+catches 10/10 on synthetic eval with 0 false cases and raises **0.24 false cases per shift (95%
+0.11-0.44)** on the 42 red-free LANL shifts. The endpoint fly raises 215 on the LANL eval slices.
+An endpoint fly trained on this count names 0/10 on synthetic eval, so it was not adopted. LANL
+labels no processes, so whether the count catches real attacks is not known.
+
 **Logon relationships (O25).** `tools/lanl_relations.py` is a plain detector, no fly involved. Per
 source computer and hour it counts logons whose user-source, source-destination and user-destination
 pairs are all new, failed users, and new destinations. A signal counts only above its line and the
