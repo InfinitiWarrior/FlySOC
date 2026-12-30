@@ -14,7 +14,9 @@ the entry it comes from is named. When a number there changes, change it here to
   it names 0 of 6 incidents.
 - A simple logon-relationship detector, built while diagnosing the fly, does better than every fly
   on LANL (AP 41% under a published fair protocol, against 0.09% for the best graph learner), but
-  that is one discovery in one red-team campaign.
+  that is one discovery in one red-team campaign. In a blind test on a second network (DARPA OpTC) it
+  beats the published learners on all red-team flows (AP 9.05% against 3.36%) and fails on lateral
+  movement (0.04%).
 - Lean 4 proves the learning stays bounded and no single fly can raise an incident. The most
   interesting guarantee covers almost nothing in practice, and a correct alarm takes the same
   path through the network as a false one.
@@ -40,7 +42,8 @@ On the real LANL enterprise data the picture reverses:
 
 A plain logon-relationship detector, built while diagnosing the fly, does better than every fly on
 LANL. Under Larroche's 2026 fair protocol it scores AP 41% against 0.09% for the best published
-graph learner. That rests on a single discovery.
+graph learner. That rests on a single discovery. In a blind test on DARPA OpTC its flow version scores
+AP 9.05% on all red-team flows against 3.36%, and fails on lateral movement (0.04%).
 
 We prove in Lean 4 that the learning rule keeps every weight in $(0, w^0]$ over any training run and
 that no single fly can raise an incident. We then measure that the most interesting trained-fly
@@ -230,8 +233,21 @@ for Euler and 0.00% for Pikachu (Larroche's table). The protocol scores every re
 logons are the red team's. Larroche notes that almost all of LANL's labelled malicious logons come
 from that one host, so finding it is most of what the per-event AP can reward. It finds 1 of the
 red team's 4 source computers, 6.7 days after that computer's first red logon. Its AUC (0.952) trails the graph learners, and its rules were chosen on
-LANL with labels in view (O25-O27, O32). A blind test on DARPA OpTC under the same protocol is set
-up, with the detector fixed before seeing the data, and waits on the data download (O34).
+LANL with labels in view (O25-O27, O32).
+
+**Blind test on DARPA OpTC** (O34, O44). Detectors and scoring were committed before the three test
+days were scored, once; no fly takes part. The flow version scores AP 9.05% on all red-team flows,
+against 3.36% for the best published learner (Argus), with a lower AUC (0.740 against 0.798-0.860).
+On lateral movement alone it fails: AP 0.04%, AUC 0.535. It finds two ping sweeps and one more
+red-team machine, and its two-signal rule raised no alert. The run recomputed one line (1 instead
+of the registered 29); with the registered lines AP is 9.15%.
+
+A count of processes new to a host and its peers raised 15 false cases in 9 shifts, 1.67 per shift
+(95% 0.93-2.75), over the budget of 1. Our recall rule counted every pinged machine (6 of 699) and
+says little. Read afterwards against DARPA's red-team log, 7 of the 15 are the red team acting
+without a labelled flow. The count names 7 of the 9 machines the red team worked on directly and
+none of the 20 it reached by WMI. These last figures are hindsight, not the blind result, and
+OpTC's users are scripted.
 
 ## 5. What is proved, and how much it covers
 
@@ -330,9 +346,10 @@ signal is two or three events, and the fly does not pick it up.
 
 ## 9. Threats to validity
 
-- **One real intrusion campaign.** LANL holds one red team. Every LANL number, the relationship
-  detector's AP included, is one campaign, and several of its rules were chosen with LANL's labels
-  in view. OpTC (O34) is the planned blind test.
+- **Two real networks, one red team each, and the flies tested on one.** Every LANL number, the
+  relationship detector's AP included, is one campaign, and several of its rules were chosen with LANL's labels
+  in view. The blind test on OpTC (O34, O44) covers the plain detectors only, on three days with
+  scripted users.
 - **The wiring is not shown to matter in detail** (O41). Shuffling the circuit's layer structure
   loses both of the real connectome's LANL eval incidents and triples its false cases. Rewiring
   inside the layers is inconclusive: seed to seed it catches 3-4 of 9 against 2, with more false

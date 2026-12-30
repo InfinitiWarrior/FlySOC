@@ -27,7 +27,12 @@ data set, are in [Real data](#real-data-lanl).
   precision (73%) on the final days; on four fresh days it names 0 of 6 incidents.
 - A plain logon-relationship detector, built while diagnosing the fly, beats every fly on LANL (AP
   41% under Larroche's fair protocol, where Argus scores 0.09%), but that is one machine found in one
-  red-team campaign. A blind test on DARPA OpTC is prepared and not yet run (O34, O44).
+  red-team campaign.
+- **One blind test on a second network (DARPA OpTC), no fly involved: mixed.** The flow version of that
+  detector scores AP 9.05% on all red-team flows (best published 3.36%), and fails on lateral
+  movement (0.04%, AUC near chance). A count of processes new to a host and its peers raises 1.67
+  false cases per shift against a budget of 1; about half of those turn out to be the red team
+  ([OpTC](#blind-test-darpa-optc-o34-o44)).
 - **Red vs blue is open.** An evolutionary attacker keeps finding gaps; its latest, a spray of only
   6 accounts after a 21-minute scan, got 0.67 of the way through the kill chain against leads.
   Blue's answer, persistent leads (O38), catches all 80 replays of red's best. Since O39 a
@@ -239,8 +244,10 @@ cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-eve
 uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
 # FLYSOC_OPTC_RAW=<dir> keeps the raw eCAR there instead of deleting it (970 GiB); touch data/optc/STOP pauses after the current file
 zcat data/optc/flows/*.tsv.gz | cargo run --release -- optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json  # fair protocol on OpTC (O34)
+# FLYSOC_OPTC_LINES=29,241,104 in front of flysoc scores with the registered lines instead of recomputed ones (O34)
 tools/optc_proc.sh <raw dir> data/optc/proc benign short   # OpTC process starts and logons from the kept raw files, ~15 min (O44)
 python3 -I tools/optc_endpoint.py run data/optc/proc 20 22   # the endpoint count on OpTC's benign days (O44)
+python3 -I tools/optc_endpoint.py run data/optc/proc 23 25 data/optc/optc_redteam.csv   # its test days (extract `evaluation` first)
 cargo test --release            # 43 tests, below
 ```
 
@@ -1664,6 +1671,33 @@ the red team's. The 86 malicious events before it score like everything else, so
 graph learners. The detector's rules were chosen on LANL with labels in view (O25-O27); nothing
 was tuned on this run, and LANL holds one intrusion, so this is one success, not a rate (O32).
 Raw runs: `data/runs/fair/`.
+
+### Blind test: DARPA OpTC (O34, O44)
+
+Detectors, lines and scoring were committed before the test days (23-25 Sep 2019) were scored, once.
+No fly takes part. Per flow, under the same fair protocol (1,354 red-team flows, 244 of them lateral
+movement, among 7.28 million):
+
+| detector | all red: AP | AUC | lateral movement: AP | AUC |
+|---|---|---|---|---|
+| flow relations | **9.05%** | 0.740 | 0.04% | 0.535 |
+| never-seen (source, destination) | 2.27% | 0.644 | 0.05% | 0.551 |
+| Argus / Euler / Pikachu (Larroche's table) | 3.36% / 0.51% / 0.52% | 0.798 / 0.843 / 0.860 | 0.01% / 0.00% / 0.01% | 0.432 / 0.529 / 0.507 |
+
+It finds two ping sweeps and one more red-team machine, not the logons between machines, and its
+two-signal rule listed no source, so as an alerting detector it raised nothing.
+
+| endpoint count, 9 shifts | false cases | per shift (95%) |
+|---|---|---|
+| new to host and peers (the one that counts) | 15 | 1.67 (0.93-2.75) |
+| the same after a logon by a new account | 0 | 0.00 (0.00-0.41) |
+
+By the written rule the first misses the budget of 1 false case per shift. The recall rule was badly
+chosen (it counts every pinged machine: 6 of 699). Read afterwards against DARPA's red-team log, so
+not a blind result: 7 of the 15 false cases are the red team, 7 of the 9 machines it worked on
+directly are named, none of the 20 it reached by WMI, and the first alarm comes within a minute of the
+log on two of three days and after 33 minutes on the third. OpTC's users are scripted, which makes
+rare tools easier to spot than in an office. Raw runs: `data/runs/o44/blind/`.
 
 ## Phase 9: how many, not who
 

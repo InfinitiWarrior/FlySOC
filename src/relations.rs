@@ -244,6 +244,8 @@ fn dedup(ev: &mut Vec<(f64, bool, u8)>) {
 /// flows then count as benign, as LMDEval's --lm-only).
 ///
 ///     zcat data/optc/flows/*.tsv.gz | flysoc optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json
+///
+/// `FLYSOC_OPTC_LINES=new3,newport,newdst` scores with lines fixed beforehand.
 pub fn optc(redteam: &str, addresses: &str) -> Result<(), String> {
     const LINES_FROM: f64 = 19.0 * 86400.0; // 20 Sep
     const TEST_S: f64 = 22.0 * 86400.0; // 23 Sep
@@ -277,7 +279,8 @@ pub fn optc(redteam: &str, addresses: &str) -> Result<(), String> {
         dedup(&mut v);
         ev.extend(v.into_iter().map(|(t, _, l)| (t, s, d, dp, l)));
     }
-    ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // ties too, or hash order would differ per run (O44)
+    ev.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2, a.3, a.4).cmp(&(b.1, b.2, b.3, b.4))));
     let red_n = ev.iter().filter(|e| e.4 & 1 == 1 && e.0 >= TEST_S).count();
     let lm_n = ev.iter().filter(|e| e.4 == 3 && e.0 >= TEST_S).count();
     eprintln!("{} flows after deduplication, {} hosts or addresses; test: {red_n} red-team flows, {lm_n} lateral movement", ev.len(), name.len());
@@ -293,10 +296,21 @@ pub fn optc(redteam: &str, addresses: &str) -> Result<(), String> {
     }
     let lines = [0, 1, 2].map(|k| warm.peak.iter().filter(|((j, _), _)| *j == k).map(|(_, n)| *n).max().unwrap_or(0));
     println!("lines from 20-22 Sep: new3 {}, newport {}, newdst {}", lines[0], lines[1], lines[2]);
+    // the address map comes from every file, so adding files moves these lines; fixed ones stay fixed (O44)
+    let lines = match std::env::var("FLYSOC_OPTC_LINES") {
+        Err(_) => lines,
+        Ok(v) => {
+            let n: Vec<usize> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let fixed = n.try_into().map_err(|_| format!("FLYSOC_OPTC_LINES={v}: want new3,newport,newdst"))?;
+            println!("scored with fixed lines {fixed:?}");
+            fixed
+        }
+    };
 
     let mut r = Relations { lines: Some(lines), ..Default::default() };
     let (mut ours, mut novel) = ([HashMap::<usize, [u64; 2]>::new(), HashMap::new()], [HashMap::<usize, [u64; 2]>::new(), HashMap::new()]);
     let mut listed = HashMap::<String, [u64; 2]>::new();
+    let mut marked = HashMap::<String, [u64; 2]>::new(); // test flows scored above 0, per source
     let mut seen = HashSet::<(u32, u32)>::new();
     for &(t, s, d, p, l) in &ev {
         let new_sd = seen.insert((s, d)) as usize;
@@ -308,11 +322,17 @@ pub fn optc(redteam: &str, addresses: &str) -> Result<(), String> {
                 ours[j].entry(k).or_default()[bad] += 1;
                 novel[j].entry(new_sd).or_default()[bad] += 1;
             }
+            if k > 0 {
+                marked.entry(src.clone()).or_default()[(l & 1) as usize] += 1;
+            }
             if k >= 4 {
                 listed.entry(src.clone()).or_default()[(l & 1) as usize] += 1;
             }
         }
     }
+    let mut top: Vec<_> = marked.into_iter().collect();
+    top.sort_by_key(|(s, [neg, pos])| (std::cmp::Reverse((*pos, *neg)), s.clone()));
+    eprintln!("{} sources marked in the test; most red-team flows first (source, [benign, red]): {:?}", top.len(), &top[..top.len().min(15)]);
     let mut by: Vec<_> = r.watched.iter().map(|(s, t)| (*t, s.clone(), listed.get(s).copied().unwrap_or_default())).collect();
     by.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (t, s, [neg, pos]) in by {
