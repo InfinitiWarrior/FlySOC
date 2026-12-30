@@ -27,7 +27,7 @@ data set, are in [Real data](#real-data-lanl).
   precision (73%) on the final days; on four fresh days it names 0 of 6 incidents.
 - A plain logon-relationship detector, built while diagnosing the fly, beats every fly on LANL (AP
   41% under Larroche's fair protocol, where Argus scores 0.09%), but that is one machine found in one
-  red-team campaign. A blind test on DARPA OpTC is being downloaded (O34).
+  red-team campaign. A blind test on DARPA OpTC is prepared and not yet run (O34, O44).
 - **Red vs blue is open.** An evolutionary attacker keeps finding gaps; its latest, a spray of only
   6 accounts after a 21-minute scan, got 0.67 of the way through the kill chain against leads.
   Blue's answer, persistent leads (O38), catches all 80 replays of red's best. Since O39 a
@@ -239,6 +239,8 @@ cargo run --release -- fair data/lanl/auth.txt data/lanl/redteam.txt   # per-eve
 uv run tools/optc.py data/optc/ids.txt data/optc/flows optc   # OpTC internal flow starts via rclone remote 'optc', ~1 TB streamed (O34)
 # FLYSOC_OPTC_RAW=<dir> keeps the raw eCAR there instead of deleting it (970 GiB); touch data/optc/STOP pauses after the current file
 zcat data/optc/flows/*.tsv.gz | cargo run --release -- optc data/optc/optc_redteam.csv data/optc/optc_known_addresses.json  # fair protocol on OpTC (O34)
+tools/optc_proc.sh <raw dir> data/optc/proc benign short   # OpTC process starts and logons from the kept raw files, ~15 min (O44)
+python3 -I tools/optc_endpoint.py run data/optc/proc 20 22   # the endpoint count on OpTC's benign days (O44)
 cargo test --release            # 43 tests, below
 ```
 
@@ -2130,6 +2132,7 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/setup.sh`, `tools/data.sha256` | Phase 7: pinned downloads, conversion and generation, every file checked by sha256 (D5) |
 | `tools/lanl_slices.sh` | Every LANL slice's time window, rebuilt from `data/lanl/` (D5) |
 | `tools/optc.py` | DARPA OpTC internal flow starts, streamed from ~1 TB of eCAR (O34) |
+| `tools/optc_proc.sh`, `tools/optc_endpoint.py` | OpTC process starts and logons, and the endpoint count on them (O44) |
 | `.github/workflows/ci.yml` | Tests, data checksums, Lean with an axiom audit, README proof copy |
 | `tools/convert.py` | FlyWire export → `data/fly.bin` |
 | `tools/gen_traffic.py`, `tools/gen_intrusion.py` | Synthetic telemetry with labelled attacks and benign look-alikes |

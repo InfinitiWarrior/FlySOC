@@ -71,10 +71,60 @@ Nothing was changed after seeing this.
 **Download complete** (2026-12-20 17:51): all 366 files are in, 971 GiB raw on the second drive:
 214 benign, 139 evaluation and 13 in `ecar/short/`. The `short` files are not copies. They hold
 17-18 Sep for the five host groups that `benign/17-18Sep19` lacks (AIA-26-50, 76-100, 126-150,
-176-200, 226-250). The dry run above left them out, so those hosts' warm-up was missing. Open
-question before the blind run: whether LMDEval's extraction reads `short/` (it decides
-comparability with the published numbers). If it does, the lines are fixed again with them
-included, still before any test-day label is read.
+176-200, 226-250). The dry run above left them out, so those hosts' warm-up was missing. **The
+`short` files belong in** (2026-12-30): LMDEval's `extract_optc.py` documents its input as `ecar/`
+with `benign/`, `short/` and `evaluation/` and walks all of it, so the published numbers include
+them. The dry run was repeated with them, again without labels
+(`data/runs/o34/benign_short_dryrun.txt`): 30,959,140 flows after deduplication, 2,509 hosts or
+addresses, and the lines are fixed again at **new3 29, newport 241, newdst 104** (were 43, 241, 132).
+The benign flows of 23 Sep score as before: none listed, 39 flagged by the never-seen baseline.
+**Lesson**: a warm-up with hosts missing gives lines that are too high (hosts first seen late look new).
+
+### O44. The endpoint count on OpTC: a second detector for the blind run (P8, open)
+**Why**: O43's *peer+logon* count passes on synthetic data and is quiet on LANL, but LANL labels no
+processes, so whether it catches a real intrusion is unknown. OpTC has process starts, logons and a
+labelled red team. It joins the flow-relations detector (O34) in the one blind run.
+**Extraction**: `tools/optc_proc.sh` keeps process CREATE and USER_SESSION REMOTE/LOGIN/INTERACTIVE
+events from the kept raw files (about 4 s per 360 MB file, 12 at a time). Only `benign/` and `short/`
+are extracted until everything below is frozen; `evaluation/` is not.
+**The count cannot be carried over unchanged**: it needs a logon from a new *source*, and in the first
+benign files read, all 1,057 remote logons by a real account have no source address (only anonymous
+and system logons carry one). The replacement is fixed before any alarm was counted: the logon half
+is *an account that never logged on remotely to this host before the last 24 h* in place of a new
+(source, host) pair. Not chosen: new inbound flows as the source, since that is what the
+flow-relations detector already watches.
+**Pre-registered**, the rest as in O43 (`tools/endpoint.py` constants): a process is the lower-case
+file name of its image; new means first seen on the host less than a day ago; counted over 60 s;
+only within 300 s after such a logon; peers are the hosts that received a remote account logon
+(servers) or did not; alarm at 2 or more and above the 99.5% calm quantile. Calm is 20-22 Sep, as for
+the flow lines, with 17-19 Sep as history; the test is 23-25 Sep. Rows: *peer+logon* (the detector),
+*peer* and *new* without the logon, for comparison only.
+**Scoring, fixed now**: alarms are linked into cases as in O40 (same host within 600 s). A case is
+true if its host is an end of a labelled red-team flow within 600 s of it, else false. Recall is over
+(host, day) pairs with a labelled flow; false cases per 8-h shift with exact Poisson intervals. The
+labels are flows, not processes, so an alarm on red activity that made no labelled flow counts as
+false. If it fails, it is reported as failed.
+**Gate before the blind run**: at most 1 false case per shift on 20-22 Sep. If it is louder, it is
+reported as too loud and still run unchanged, not tuned on what the test shows.
+
+**Benign gate** (2026-12-30, `data/runs/o44/benign.txt`; 227 files extracted in 15 min, 1.6 GB kept,
+0 unreadable lines; 20-22 Sep, 9 shifts): *peer+logon* 1 false case, 0.11 per shift (95% 0.00-0.62);
+*peer* 4, 0.44 (0.12-1.14); *new* 735, 81.67 (75.87-87.79). The alarm line is the gate of 2 for all
+three. The calm quantile comes from the same days, so it could not have failed there on its own.
+**The pass is nearly empty** (`data/runs/o44/opportunity.txt`): on those days only 2 hosts had a
+logon by an account new to them, and 5 starts of a process new to its host followed one within 300 s.
+Of the 709 (account, host) pairs, 705 are one admin account. An intruder using that account on a host
+it already reached could never satisfy the logon half.
+**Amendment, before any test-day process or logon was extracted**: *peer* (no logon needed) is the
+primary endpoint detector on OpTC; *peer+logon* is still reported beside it, and *new* for
+comparison. The reason is the missing field, not a result: the choice uses benign days only. Its rate
+meets the budget, but the interval reaches just over 1. Two endpoint rows are two chances, so *peer*
+is the one that counts.
+**Lesson**: a low false-alarm count means little until you know how often the detector could have
+fired. Count the opportunities beside the alarms.
+**Frozen**: `tools/optc_endpoint.py` (check in the file, including the label matching). The blind run:
+`tools/optc_proc.sh <raw> data/optc/proc evaluation`, then `run data/optc/proc 23 25
+data/optc/optc_redteam.csv`, beside `flysoc optc` on all flows (O34).
 
 ### O1. The team does not beat the single fly on everything (P3)
 **Symptom**: on the final set (10 intrusions, 50 look-alikes, never used for choices), the default
