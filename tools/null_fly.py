@@ -3,13 +3,15 @@
 # ///
 """Null and lesioned connectomes (ISSUES O41): data/fly.bin -> another fly.bin, same neurons.
 
-    uv run tools/null_fly.py rewire|shuffle|lesion:NAME[+NAME] <seed> <out.bin>
+    uv run tools/null_fly.py rewire|shuffle|random|lesion:NAME[+NAME] <seed> <out.bin>
 
 rewire   each synapse keeps its presynaptic neuron and signed weight; its postsynaptic neuron is
          permuted among synapses of the same (pre cell class, post cell class): degrees and class-pair
          counts kept, who connects to whom inside them random
 shuffle  the same among all synapses with both ends in the simulated circuit (detect.rs LAYERS),
          class pairs ignored: degrees kept, layers gone
+random   both ends of every synapse in the circuit drawn uniformly from its neurons, weights dealt out
+         at random: same neurons, synapse count and weights, no degrees, no layers (ISSUES O45)
 lesion   outgoing synapses of every neuron whose cell class or cell type is a NAME removed
 Layout as tools/convert.py writes it.
 """
@@ -46,6 +48,20 @@ def main(mode, seed, out):
         if mode == "rewire":
             assert (cc[new] == cc[post]).all()  # class pairs kept
         syn = (syn & ~np.uint32(0x3FFFF)) | new.astype(np.uint32)
+    elif mode == "random":
+        circuit = np.isin(cls, list(LAYERS)) & (typ != "DPM")
+        inside, nodes = circuit[pre] & circuit[post], np.flatnonzero(circuit)
+        k = inside.sum()
+        weights = rng.permutation(syn[inside] & ~np.uint32(0x3FFFF))
+        syn[inside] = weights | rng.choice(nodes, k).astype(np.uint32)
+        pre[inside] = rng.choice(nodes, k)
+        order = np.argsort(pre, kind="stable")
+        syn, row_ptr = syn[order], np.concatenate([[0], np.cumsum(np.bincount(pre, minlength=n))])
+        before = raw[o + n + 1:o + n + 1 + m]
+        assert (np.sort(syn >> 18) == np.sort(before >> 18)).all() and row_ptr[-1] == m  # same weights, same count
+        after_pre, after_post = pre[order], syn & 0x3FFFF
+        assert (circuit[after_pre] & circuit[after_post]).sum() == k  # nothing crosses the circuit's edge
+        print(f"{len(nodes)} neurons, {k} synapses drawn at random")
     else:
         gone = np.isin(cls, mode.split(":")[1].split("+")) | np.isin(typ, mode.split(":")[1].split("+"))
         assert gone.any(), mode

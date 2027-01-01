@@ -1425,6 +1425,83 @@ are new there and would not be in a real office. Three days, one red team.
 **Lesson**: check what a label can and cannot mark before making it the scoring rule. Flow labels
 call a process alarm false when the attack is local, and call a pinged host an incident.
 
+### O45. Four questions a reviewer will ask: random wiring, boring models, later data, misses (P8, open)
+**Why**: O41 compared the real wiring with shuffles on 3 seeds each and never with a plain random
+network; no supervised model was ever tried; precision and what is missed are spread over many tables.
+**Written before any run below.** Known already: O41's rewire and shuffle seeds 1-3, every fly and
+count row on eval, and the flies' older results on the LANL final slices. New: *random*, seeds 4-10,
+logistic regression and gradient boosting.
+**1. Wiring.** `tools/null_fly.py random`: every synapse inside the circuit (`detect.rs` LAYERS) gets a
+presynaptic and a postsynaptic neuron drawn uniformly from it; the weights are kept as a pool and dealt
+out at random. Same neurons, synapse count and weights; no degrees, no layers. With O41's *shuffle*
+(degrees kept, layers gone) and *rewire* (degrees and layers kept), 10 seeds each. O41's setup, scale
+1: synthetic eval with all flies, LANL eval with `network,identity,single fly` (the recipe since O42).
+Rule D + G.
+A null network is **as good as the real one** on LANL if it catches at least as many incidents (2 of
+9) with at most 3 false cases in the 3 shifts. Reported per kind: how many of 10 are as good, with the
+exact 95% interval, and which incidents. Reading: 0 of 10, the property that kind destroys is needed;
+5 or more, it is not shown to do any work; between, not settled. Synthetic eval is reported, but O41
+showed it separates nothing.
+**Correction to O41's budget**: the six slices span a few seconds less than 24 h, so 3 false cases gave
+1.0003 per shift and missed "at most 1". That took rewire seeds 1 and 2 from 4/9 to 1/9 at the budget.
+Here the budget is counted in cases: at most 3 on LANL eval.
+**2. Boring models.** `tools/supervised.py`: logistic regression and gradient boosting (scikit-learn,
+default settings, balanced classes, nothing tuned) on one row per source and minute: the isolation
+forest's 9 activity counts plus the highest of each of the 5 sliding counts in `tools/baselines.py`. A
+row is positive if the source starts a labelled event in that minute. They see attack labels in
+training, which the flies never do, so the comparison favours them. Threshold as everywhere: the 99.5%
+calm quantile, on the calibration file's per-minute maximum; every source above it alarms.
+*Changed before either model saw real telemetry*: gradient boosting's `min_samples_leaf` is 5, not the
+default 20. In the tool's own check, on toy data with 6 attack minutes, the default could not split at
+all and never alarmed. The training files have few attack minutes too.
+**3. Later data.** Synthetic: train and calibration files, then other files. LANL: the models train on
+the four red-team windows before day 6 (starting at 149400, 225900, 457200 and 482400 s), calibrate on
+day 7, and are tested on eval (days 8-22) and final (days 12-29). The flies train on day 5 and calibrate
+on day 7. The tool refuses a test file that starts before its training or calibration ends. Results
+are listed by day. The final slices are new to these two models, not to the flies.
+**4. Misses.** For every detector: precision (true cases of all cases) and recall with exact 95%
+intervals, at the default threshold and at the budget; the share of single red-team logons whose
+source is named; and a table of which incident each detector misses. Accuracy is shown once, beside the base
+rate, to show why it is not used.
+
+**Results, parts 2-4** (2026-12-30, `data/runs/o45/table.md`; precision = true cases of all cases,
+exact 95% intervals; default thresholds; synthetic eval has 10 incidents in 0.42 shifts, LANL eval 9
+in 3.0, LANL final 16 in 3.5):
+
+| detector | synthetic: false, caught | eval precision | eval recall | eval false | final precision | final recall | final false |
+|---|---|---|---|---|---|---|---|
+| fly team (D + G) | 0, 10/10 | 4/4 (40-100%) | 2/9 (3-60%) | **0** | 5/9 (21-86%) | 2/16 (2-38%) | **4** |
+| identity fly alone | 1, 10/10 | 4/14 (8-58%) | 2/9 (3-60%) | 10 | 7/35 (8-37%) | 4/16 (7-52%) | 28 |
+| count: failed users | 0, 10/10 | 7/12 (28-85%) | **3/9** (7-70%) | 5 | 6/17 (14-62%) | **4/16** (7-52%) | 11 |
+| same, threshold x1.67 chosen on eval | - | 6/9 (30-93%) | 2/9 | 3 | 6/10 (26-88%) | **4/16** | **4** |
+| count: users | 0, 10/10 | 1/7 | 1/9 | 6 | 1/20 | 1/16 | 19 |
+| count: destinations | 3, 0/10 | 1/11 | 1/9 | 10 | 0/12 | 0/16 | 12 |
+| count: processes | 0, 10/10 | 0/43 | 0/9 | 43 | 2/103 | 2/16 | 101 |
+| isolation forest | 2, 0/10 | 0/2 | 0/9 | 2 | 0/9 | 0/16 | 9 |
+| logistic regression | 0, 10/10 | 1/3 (1-91%) | 1/9 (0-48%) | 2 | 2/7 (4-71%) | 1/16 (0-30%) | 5 |
+| gradient boosting | 0, 10/10 | 0/8 | 0/9 | 8 | 0/20 | 0/16 | 20 |
+
+- **Boring supervised models**: tie with the flies on synthetic data and lose to them on LANL, with
+  labels the flies never see. They had 34 positive source-minutes to learn from.
+- **A boring count does not lose.** Failed users per source catches more than the fly team on both LANL
+  sets. With one threshold chosen on eval it has the team's 4 false cases on the final slices and
+  twice its incidents (4 against 2 of 16; the intervals overlap).
+- **Later data: the fly team's clean eval does not hold.** 0 false cases in 3.0 shifts became 4 in 3.5,
+  1.1 per shift (0.3-2.9), just over the budget (final_2 C1382, final_5 C22673, final_7 C2254 twice;
+  none is a red-team source). O42 found 0.05 on red-free days, most without flows. Nothing was chosen on the
+  final slices, but the flies had been scored there before under older setups.
+- **Misses**: of 25 LANL incidents, 16 are caught by no detector. All 5 with more than 20
+  logons are caught by the failed-users count; of the 20 with 12 or fewer, 4 are caught by anything, 2 of
+  those only by the process count, which raises 144 false cases in the same 6.5 shifts. The team catches 4 of 25:
+  after day 13 it catches nothing.
+- **Accuracy is useless here**: 310 of 10.4 million source-minutes are positive. Never alarming scores
+  99.997%, and so does logistic regression.
+
+**Results, part 1, seeds 1-3 only** (the rest paused 2026-12-30, resume with `data/runs/o45/rest.sh`; the reading needs all 10): as good as the real
+wiring are rewire 2 of 3, shuffle 3 of 3, random 3 of 3. No null is free of false cases on LANL eval
+(2-4 against 0), and shuffle and mostly random catch eval_3's two incidents instead of the real wiring's two.
+`real_eval_1` is byte-identical to O41's run.
+
 ## Solved: simulation and GPU
 
 ### S1. Pull-based simulation was too slow (P0)

@@ -10,6 +10,7 @@ one() { python3 -I tools/lanl.py "$@" > /dev/null; }
 one $(s 5 7) 4 "$L/train.jsonl" &
 one --attacker $(s 5 7) 4 "$L/train_att.jsonl" &
 one $(s 3 8) 4 "$L/calib.jsonl" &
+one 149400:2.25,225900:1.5,457200:4,482400:2.25 "$L/train_sup.jsonl" &   # red-team windows before day 6 (O45)
 one $(s 7 12) 4 "$L/calib_wd.jsonl" &
 one "$(s 6 7):4,$(s 7 12):4,$(s 9 19):4,$(s 16 6):4" "$L/calib_multi.jsonl" &
 wait
