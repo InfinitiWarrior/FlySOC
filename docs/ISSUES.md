@@ -1036,7 +1036,7 @@ What the results say:
 **Where**: `tools/fatigue.py`, `FLYSOC_THRESHOLD_SCALE` in `Coordinator::new`, the strength
 column of `tools/baselines.py`; runs in `data/runs/o40/` (`run.sh`, `table.py`, `table.md`).
 
-### O41. Does the fly's wiring matter? Null connectomes, lesions, chance alerts (P8, open)
+### O41. Does the fly's wiring matter? Null connectomes, lesions, chance alerts (P8, done; wiring answered by O45)
 **Why**: on synthetic eval plain counts match rule D (10/10, 0 false cases, O40), so a reviewer's
 first question is whether a random network of the same size, run the same way, does as well.
 Nothing so far compared the FlyWire wiring with anything but other detectors.
@@ -1086,6 +1086,9 @@ two" are eval_3 @1641 and @8383):
 | lesion APL | 0.0, 10/10 | 8.0, 2/9 | 0/9 | 0.7, 2/9 | 2/9 | other two only |
 | lesion ALLN | 0.0, 10/10 | 0.0, 2/9 | 2/9 | 0.0, 2/9 | 2/9 | same two |
 | lesion lateral horn | 2.4, 10/10 | 2.0, 2/9 | 2/9 | 0.0, 2/9 | 2/9 | same two |
+
+**Correction (O45)**: the "at budget" 1/9 of rewire 1 and 2 without endpoint and DNS is a rounding
+error: 3 false cases in 3 shifts came out as 1.0003 per shift. Counted in cases both stay at 4/9.
 
 Verdicts by the pre-registered reading:
 - **Shuffle: fails, so the class-to-class structure matters here.** Its mean of 13.7 false cases per
@@ -1425,7 +1428,7 @@ are new there and would not be in a real office. Three days, one red team.
 **Lesson**: check what a label can and cannot mark before making it the scoring rule. Flow labels
 call a process alarm false when the attack is local, and call a pinged host an incident.
 
-### O45. Four questions a reviewer will ask: random wiring, boring models, later data, misses (P8, open)
+### O45. Four questions a reviewer will ask: random wiring, boring models, later data, misses (P8, done)
 **Why**: O41 compared the real wiring with shuffles on 3 seeds each and never with a plain random
 network; no supervised model was ever tried; precision and what is missed are spread over many tables.
 **Written before any run below.** Known already: O41's rewire and shuffle seeds 1-3, every fly and
@@ -1481,8 +1484,8 @@ in 3.0, LANL final 16 in 3.5):
 | logistic regression | 0, 10/10 | 1/3 (1-91%) | 1/9 (0-48%) | 2 | 2/7 (4-71%) | 1/16 (0-30%) | 5 |
 | gradient boosting | 0, 10/10 | 0/8 | 0/9 | 8 | 0/20 | 0/16 | 20 |
 
-- **Boring supervised models**: tie with the flies on synthetic data and lose to them on LANL, with
-  labels the flies never see. They had 34 positive source-minutes to learn from.
+- **Boring supervised models**: tie with the flies on synthetic data and score below them on LANL (recall
+  intervals overlap), with labels the flies never see. They had 34 positive source-minutes to learn from.
 - **A boring count does not lose.** Failed users per source catches more than the fly team on both LANL
   sets. With one threshold chosen on eval it has the team's 4 false cases on the final slices and
   twice its incidents (4 against 2 of 16; the intervals overlap).
@@ -1490,17 +1493,44 @@ in 3.0, LANL final 16 in 3.5):
   1.1 per shift (0.3-2.9), just over the budget (final_2 C1382, final_5 C22673, final_7 C2254 twice;
   none is a red-team source). O42 found 0.05 on red-free days, most without flows. Nothing was chosen on the
   final slices, but the flies had been scored there before under older setups.
-- **Misses**: of 25 LANL incidents, 16 are caught by no detector. All 5 with more than 20
+- **Misses**: of 25 LANL incidents, 16 are caught by none of these ten detectors. (The relationship
+  detector of O25, not in this table and scored per entity-hour, names 21 of 25, by listing one computer, C17693, once.) All 5 with more than 20
   logons are caught by the failed-users count; of the 20 with 12 or fewer, 4 are caught by anything, 2 of
   those only by the process count, which raises 144 false cases in the same 6.5 shifts. The team catches 4 of 25:
   after day 13 it catches nothing.
 - **Accuracy is useless here**: 310 of 10.4 million source-minutes are positive. Never alarming scores
   99.997%, and so does logistic regression.
 
-**Results, part 1, seeds 1-3 only** (the rest paused 2026-12-30, resume with `data/runs/o45/rest.sh`; the reading needs all 10): as good as the real
-wiring are rewire 2 of 3, shuffle 3 of 3, random 3 of 3. No null is free of false cases on LANL eval
-(2-4 against 0), and shuffle and mostly random catch eval_3's two incidents instead of the real wiring's two.
-`real_eval_1` is byte-identical to O41's run.
+**Results, part 1** (2027-01-01, all 10 seeds; LANL eval, rule D + G, 9 incidents, 3 shifts):
+
+| connectome | as good as the real one | false cases | caught | catches the real one's two incidents (@12982, @475) | catches eval_3's two |
+|---|---|---|---|---|---|
+| real | - | 0 | 2/9 | both | neither |
+| rewire | 6 of 10 (26-88%) | 3-4, but 27 and 11 for seeds 4, 7 | 1-4 | 4, 9 of 10 | 8, 6 of 10 |
+| shuffle | 7 of 10 (35-93%) | 2-4 | 2-4 | 2, 1 of 10 | 10, 10 of 10 |
+| random | 9 of 10 (55-100%) | 2-4 | 2-4 | 1, 4 of 10 | 10, 9 of 10 |
+
+- **Reading, as registered: none of the three properties is shown to do any work** (each kind has 5 or
+  more). Not the exact partners, not the layers, not the degrees: uniform random wiring with the same
+  neurons, synapse count and weights does as well on this test.
+- **What differs**: the wiring decides *which* incidents are caught, not how many. The real one is also the
+  only one of 31 networks with no false case. That was noticed afterwards, the roster was chosen on these
+  slices with the real wiring, and the real one raises 4 on the final slices, so it is not claimed.
+- **Against O41**: its shuffle verdict ("the class-to-class structure matters here") was for all five flies,
+  where the extra false cases came with the endpoint and DNS flies. With the LANL recipe it does not hold.
+- **Synthetic eval** separates nothing again: 10/10 for all 31, 0-3 false cases.
+- **Limits**: 9 incidents, one red team, one threshold rule. This shows no benefit of the wiring here; it does
+  not show that there is none. The nulls were not played on the final slices.
+- `real_eval_1` is byte-identical to O41's run.
+
+**Run notes**: the first launch of seeds 4-10 was typed into zsh, which does not split `$s` into words, so
+it asked for networks named `5` and `6`; stopped after a minute, now a bash script that checks that each
+network exists. Later the system ran out of memory: a LANL run needs up to 4.3 GB and nine ran at once beside a 7 GB
+virtual machine, with no swap. Finished runs were kept and the rest ran five at a time (`P=5`).
+**Where**: `tools/null_fly.py` (`random`), `tools/supervised.py`, `tools/lanl_slices.sh` (`train_sup.jsonl`),
+`data/runs/o45/` (`run.sh`, `rest.sh`, `table.py`, `table.md`).
+**Lesson**: run the plain random network and the dumb count first. Both would have said in an evening what
+the biology does not add.
 
 ## Solved: simulation and GPU
 

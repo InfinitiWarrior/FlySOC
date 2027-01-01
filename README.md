@@ -33,6 +33,9 @@ data set, are in [Real data](#real-data-lanl).
   movement (0.04%, AUC near chance). A count of processes new to a host and its peers raises 1.67
   false cases per shift against a budget of 1; about half of those turn out to be the red team
   ([OpTC](#blind-test-darpa-optc-o34-o44)).
+- **The fly's wiring is not shown to matter** (O45). On LANL, 9 of 10 random networks of the same size do
+  as well as the real connectome, and a plain count of failed logons catches more incidents (4 of 16
+  against 2 on later days, with as many false cases).
 - **Red vs blue is open.** An evolutionary attacker keeps finding gaps; its latest, a spray of only
   6 accounts after a 21-minute scan, got 0.67 of the way through the kill chain against leads.
   Blue's answer, persistent leads (O38), catches all 80 replays of red's best. Since O39 a
@@ -1797,7 +1800,61 @@ Caveats:
 - These days measure false cases only, because there is no red team on them.
 - Flows thin out on day 15 and stop on day 23, so 36 of the 42 shifts give the network fly little
   or nothing to smell. The 6 full-flow shifts (days 10 and 11, a weekend) hold 0 false cases.
-- Recall with this roster is measured on eval only: 2 of 9.
+- These shifts have no attacks. On the later red-team slices the same roster raises 1.1 false cases per
+  shift and catches 2 of 16 (O45, next).
+
+**Does the fly's wiring matter? (O41, O45)** Not shown. `tools/null_fly.py` builds fake connectomes with the
+same neurons, synapse count and weights, 10 seeds per kind, each trained and calibrated like the real
+one. "As good" was fixed before the runs: at least the real one's 2 of 9 LANL eval incidents with at most
+3 false cases in 3 shifts. If 5 or more of 10 are as good, what that kind destroys is not shown to do any work.
+
+| wiring | what is kept | as good as the real one | false cases |
+|---|---|---|---|
+| real | everything | - | 0 |
+| rewire | each neuron's connection count, and the layers | 6 of 10 (26-88%) | 3-4, two seeds 11 and 27 |
+| shuffle | each neuron's connection count | 7 of 10 (35-93%) | 2-4 |
+| random | neither | **9 of 10** (55-100%) | 2-4 |
+
+The wiring changes which incidents are caught, not how many. Only the real one has no false case here,
+but that was noticed afterwards, its roster was chosen on these slices, and it raises 4 on the final slices.
+Synthetic eval gives 10/10 for all 31 networks. Nine incidents from one red team cannot rule out a small benefit.
+
+```sh
+uv run tools/null_fly.py random 1 data/null/random_1.bin   # also: shuffle, rewire
+FLYSOC_FLY=data/null/random_1.bin cargo run --release -- cluster <train.jsonl> <events.jsonl>
+```
+
+**Boring models, later days, misses (O45).** `tools/supervised.py` trains logistic regression and
+gradient boosting on per-minute counts of every source, with the red team's labels up to day 6, which
+the flies never see. Everything is trained and calibrated by day 7 and tested on later days only.
+Precision is true cases of all cases. Exact 95% intervals in brackets.
+
+| LANL detector | eval, days 8-22 (3 shifts): precision | recall | false cases | final, days 12-29 (3.5 shifts): precision | recall | false cases |
+|---|---|---|---|---|---|---|
+| fly team (D + G, LANL roster) | 4/4 (40-100%) | 2/9 (3-60%) | **0** | 5/9 (21-86%) | 2/16 (2-38%) | **4** |
+| identity fly alone | 4/14 (8-58%) | 2/9 (3-60%) | 10 | 7/35 (8-37%) | 4/16 (7-52%) | 28 |
+| count: failed users | 7/12 (28-85%) | **3/9** (7-70%) | 5 | 6/17 (14-62%) | **4/16** (7-52%) | 11 |
+| same, threshold x1.67 chosen on eval | 6/9 (30-93%) | 2/9 | 3 | 6/10 (26-88%) | **4/16** | **4** |
+| count: processes | 0/43 | 0/9 | 43 | 2/103 | 2/16 | 101 |
+| isolation forest | 0/2 | 0/9 | 2 | 0/9 | 0/16 | 9 |
+| logistic regression | 1/3 (1-91%) | 1/9 (0-48%) | 2 | 2/7 (4-71%) | 1/16 (0-30%) | 5 |
+| gradient boosting | 0/8 | 0/9 | 8 | 0/20 | 0/16 | 20 |
+
+- **The flies score above both supervised models but not above a plain count.** With one threshold chosen on eval, the
+  failed-users count has the team's 4 false cases on the final slices and 4 incidents against 2. With so
+  few incidents every recall interval here overlaps. On synthetic eval the team, the failed-users count and both models catch 10/10 with no false case.
+- **The clean eval does not hold on later days.** The team goes from 0 false cases to 4, or 1.1 per
+  shift (0.3-2.9), just over the budget. It catches nothing after day 13. The flies had been scored on the
+  final slices before, under older setups; nothing was chosen there.
+- **Most attacks are missed.** The team catches 4 of 25 incidents. None of these detectors catches 16 of them,
+  each 12 logons or fewer. The failed-users count catches all 5 larger ones. The relationship
+  detector below names 21, through one discovery.
+- **Accuracy says nothing here.** 310 of 10.4 million source-minutes are attacks, so never alarming is
+  99.997% accurate. Logistic regression scores the same.
+
+```sh
+uv run tools/supervised.py <train.jsonl> <calib.jsonl> <out dir> <events.jsonl>...   # also: check
+```
 
 **Endpoint features (O43).** `tools/endpoint.py` counts processes started on a host within a minute
 that are new to it and to hosts like it, right after a logon from a new source. As a plain count it
@@ -2182,6 +2239,9 @@ enabling GL as well loads the OpenGL and Mesa drivers too.
 | `tools/pace.py` | Phase 12 test: replays an event file at real speed into `flysoc live` |
 | `tools/paths.py` | Phase 6: summarises `flysoc path` per fly, attack and other episodes |
 | `tools/baselines.py` | Phase 8: plain counts and an isolation forest, scored like the flies |
+| `tools/supervised.py` | Phase 8: logistic regression and gradient boosting, trained on labels up to day 6 (O45) |
+| `tools/fatigue.py` | False cases per 8-hour shift and incidents caught (O40) |
+| `tools/null_fly.py` | Null connectomes (rewired, shuffled, random) and lesions (O41, O45) |
 | `proofs/FlySOC.lean` | Phase 5: Lean 4 proofs about the encoding, learning and coordinator |
 | `docs/ISSUES.md` | Every problem, its cause and fix |
 

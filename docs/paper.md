@@ -17,6 +17,9 @@ the entry it comes from is named. When a number there changes, change it here to
   that is one discovery in one red-team campaign. In a blind test on a second network (DARPA OpTC) it
   beats the published learners on all red-team flows (AP 9.05% against 3.36%) and fails on lateral
   movement (0.04%).
+- **The fly's wiring is not shown to matter.** On LANL, 9 of 10 random networks of the same size do as well as
+  the real connectome, and a plain count of failed logons catches more incidents (4 of 16 against 2 on
+  later days, with as many false cases).
 - Lean 4 proves the learning stays bounded and no single fly can raise an incident. The most
   interesting guarantee covers almost nothing in practice, and a correct alarm takes the same
   path through the network as a false one.
@@ -235,6 +238,43 @@ from that one host, so finding it is most of what the per-event AP can reward. I
 red team's 4 source computers, 6.7 days after that computer's first red logon. Its AUC (0.952) trails the graph learners, and its rules were chosen on
 LANL with labels in view (O25-O27, O32).
 
+**Does the wiring matter?** (O41, O45). We replaced the connectome with fake ones that have the same
+neurons, synapse count and weights, 10 seeds per kind, and trained and calibrated each the same way. A
+fake was called as good as the real one, by a rule fixed before the runs, if it caught at least as many LANL
+eval incidents (2 of 9) with at most 3 false cases in 3 shifts.
+
+| wiring | what is kept | as good as the real one (95% interval) | false cases |
+|---|---|---|---|
+| real | everything | - | 0 |
+| rewired | connection counts and layers | 6 of 10 (26-88%) | 3-4, two seeds 11 and 27 |
+| shuffled | connection counts | 7 of 10 (35-93%) | 2-4 |
+| random | neither | 9 of 10 (55-100%) | 2-4 |
+
+By that rule neither the exact partners, the layers nor the connection counts are shown to do any work.
+The wiring changes which incidents are caught, not how many. The real connectome is the only one
+without a false case, but we noticed that afterwards, chose its flies on the same slices, and it raises 4 on
+later days. Nine incidents cannot rule out a small benefit.
+
+**Boring models, later days and misses** (O45, README "Boring models, later days, misses"). Logistic
+regression and gradient boosting were trained on per-minute counts with the red team's labels up to
+day 6, which the flies never see. All detectors are trained and calibrated by day 7 and tested on later
+days. Precision counts linked alert cases; brackets are exact 95% intervals.
+
+| LANL detector | eval precision | eval recall | final precision | final recall | final false cases |
+|---|---|---|---|---|---|
+| fly team | 4/4 (40-100%) | 2/9 (3-60%) | 5/9 (21-86%) | 2/16 (2-38%) | 4 |
+| count: failed users | 7/12 (28-85%) | 3/9 (7-70%) | 6/17 (14-62%) | 4/16 (7-52%) | 11 |
+| same, threshold chosen on eval | 6/9 (30-93%) | 2/9 | 6/10 (26-88%) | 4/16 | 4 |
+| logistic regression | 1/3 (1-91%) | 1/9 (0-48%) | 2/7 (4-71%) | 1/16 (0-30%) | 5 |
+| gradient boosting | 0/8 | 0/9 | 0/20 | 0/16 | 20 |
+
+The fly team scores above both supervised models, but not above the plain count, which at a threshold
+chosen on eval catches twice the incidents with as many false cases. With so few
+incidents every recall interval overlaps. The team
+catches 4 of the 25 incidents and none after day 13. Sixteen, each of 12 logons or fewer, are caught by none of
+the detectors in README's table. Accuracy hides all of this: 310 of 10.4 million source-minutes are
+attacks, so never raising an alarm is 99.997% accurate.
+
 **Blind test on DARPA OpTC** (O34, O44). Detectors and scoring were committed before the three test
 days were scored, once; no fly takes part. The flow version scores AP 9.05% on all red-team flows,
 against 3.36% for the best published learner (Argus), with a lower AUC (0.740 against 0.798-0.860).
@@ -339,6 +379,9 @@ fly. Without the endpoint and DNS flies the eval incidents stay the same (2 of 9
 fall to 0. On 14 red-free days played once, that roster raises 0.05 per shift (95% 0.01-0.17).
 The identity fly alone raises 1.24 and a plain failed-logon count 0.31.
 
+Those days hold no attacks. On the LANL final slices (days 12-29, 3.5 shifts) the same roster raises 4
+false cases, 1.1 per shift (95% 0.3-2.9), just over the budget, and catches 2 of 16 incidents (O45).
+
 A rebuilt endpoint feature (O43) counts processes new to a host and its peers after a logon from a
 new source. As a plain count it raises 0.24 false cases per shift on the red-free days (95%
 0.11-0.44) and catches 10/10 on synthetic eval. A fly trained on the same count names 0/10: the
@@ -350,10 +393,8 @@ signal is two or three events, and the fly does not pick it up.
   relationship detector's AP included, is one campaign, and several of its rules were chosen with LANL's labels
   in view. The blind test on OpTC (O34, O44) covers the plain detectors only, on three days with
   scripted users.
-- **The wiring is not shown to matter in detail** (O41). Shuffling the circuit's layer structure
-  loses both of the real connectome's LANL eval incidents and triples its false cases. Rewiring
-  inside the layers is inconclusive: seed to seed it catches 3-4 of 9 against 2, with more false
-  cases. On LANL, recall is no better than the same alerts at random times.
+- **The wiring is not shown to matter** (O41, O45, section 4.2). Random networks of the same size do as
+  well on LANL eval. On LANL, recall is no better than the same alerts at random times.
 - **Missing LANL telemetry.** Flows thin to a seventh on day 15 and stop on day 23 (O42). Four of
   the six LANL eval slices and the day 26-29 finals gave the network and single flies little or no input.
 - **Synthetic data from our own generator.** The synthetic advantage may reflect the generator's
